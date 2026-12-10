@@ -1,12 +1,9 @@
 """BeatClock: turns "how far into the song are we" into beats and judgements.
 
 The whole game asks this one object what time it is, so the music, the
-enemies and the judging can never drift apart from each other.
+Glitches and the judging can never drift apart from each other.
 """
 import time
-
-import pygame
-from pgzero import music
 
 import settings
 
@@ -19,19 +16,13 @@ class BeatClock:
         self._start = None
         self._last_beat = -1
 
-    # ---------- song control ----------
-    def start(self, song=settings.SONG):
-        music.play_once(song)
+    def start(self):
+        """Call in the same frame the song starts playing."""
         self._start = time.perf_counter()
         self._last_beat = -1
 
     def stop(self):
-        music.stop()
         self._start = None
-
-    @property
-    def running(self):
-        return self._start is not None
 
     # ---------- time ----------
     def song_time(self, at=None):
@@ -40,16 +31,6 @@ class BeatClock:
             return 0.0
         now = time.perf_counter() if at is None else at
         return now - self._start - self.offset
-
-    def resync(self):
-        """perf_counter is smooth, the mixer knows where the song really is.
-        If they drift apart by more than 40 ms, trust the mixer."""
-        pos = pygame.mixer.music.get_pos()
-        if self._start is None or pos < 0:
-            return
-        raw = time.perf_counter() - self._start
-        if abs(raw - pos / 1000.0) > 0.04:
-            self._start = time.perf_counter() - pos / 1000.0
 
     def beat_number(self, t=None):
         t = self.song_time() if t is None else t
@@ -60,13 +41,21 @@ class BeatClock:
         t = self.song_time() if t is None else t
         return (t % self.spb) / self.spb
 
-    def new_beat(self):
-        """True exactly once per beat; call every frame from update()."""
-        b = self.beat_number()
-        if self.song_time() >= 0 and b != self._last_beat:
-            self._last_beat = b
-            return True
-        return False
+    def new_beats(self):
+        """Beat numbers that started since the last call (usually 0 or 1 of them).
+        Returning a list means a slow frame never skips a beat."""
+        if self._start is None or self.song_time() < 0:
+            return []
+        now = self.beat_number()
+        fresh = list(range(self._last_beat + 1, now + 1))
+        self._last_beat = now
+        return fresh
+
+    def next_grid(self, division=2):
+        """Song time of the next 1/division beat (2 = eighth notes); used to quantise kill notes."""
+        step = self.spb / division
+        t = self.song_time()
+        return (int(t // step) + 1) * step
 
     # ---------- judging ----------
     def judge(self, at=None):
