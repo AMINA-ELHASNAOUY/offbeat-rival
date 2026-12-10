@@ -221,54 +221,53 @@ def eye(surf, x, y, r=4):
 
 def make_images():
     pygame.init()
-    pink, cyan, skin, dark = (255, 79, 216), (80, 230, 255), (230, 170, 130), (30, 20, 50)
-
-    s = pygame.Surface((40, 60), pygame.SRCALPHA)                 # NOVA
-    pygame.draw.rect(s, dark, (12, 44, 7, 16), border_radius=3)
-    pygame.draw.rect(s, dark, (21, 44, 7, 16), border_radius=3)
-    pygame.draw.rect(s, pink, (9, 20, 22, 26), border_radius=6)
-    pygame.draw.rect(s, skin, (2, 22, 8, 16), border_radius=4)
-    pygame.draw.rect(s, skin, (30, 22, 8, 16), border_radius=4)
-    pygame.draw.circle(s, skin, (20, 11), 10)
-    pygame.draw.rect(s, cyan, (10, 5, 20, 4))
-    pygame.draw.circle(s, dark, (24, 11), 2)
-    save(s, "nova")
-
-    s = pygame.Surface((32, 32), pygame.SRCALPHA)                 # BLIP: small red cube
-    pygame.draw.rect(s, (255, 70, 90), (2, 4, 28, 28), border_radius=6)
-    pygame.draw.rect(s, (255, 150, 160), (2, 4, 28, 6), border_radius=6)
-    eye(s, 16, 18, 6)
-    save(s, "blip")
-
-    s = pygame.Surface((36, 40), pygame.SRCALPHA)                 # BOUNCER: green cube on a spring
-    pygame.draw.lines(s, (180, 255, 120), False, [(10, 39), (26, 34), (10, 30), (26, 26)], 3)
-    pygame.draw.rect(s, (90, 220, 90), (2, 2, 32, 24), border_radius=7)
-    eye(s, 12, 13)
-    eye(s, 24, 13)
-    save(s, "bouncer")
-
-    s = pygame.Surface((40, 40), pygame.SRCALPHA)                 # SHOOTER: purple turret
-    pygame.draw.rect(s, (150, 80, 255), (4, 14, 32, 26), border_radius=6)
-    pygame.draw.circle(s, (190, 130, 255), (20, 16), 12)
-    pygame.draw.rect(s, (255, 170, 60), (17, 0, 6, 12))
-    eye(s, 20, 17, 5)
-    save(s, "shooter")
-
-    s = pygame.Surface((44, 44), pygame.SRCALPHA)                 # SPLITTER: big cracked cyan cube
-    pygame.draw.rect(s, (60, 200, 230), (2, 2, 40, 40), border_radius=8)
-    pygame.draw.lines(s, (10, 60, 90), False, [(22, 2), (18, 14), (26, 24), (20, 42)], 3)
-    eye(s, 12, 16, 5)
-    eye(s, 32, 16, 5)
-    save(s, "splitter")
-
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import sprites
+    for name, img in sprites.fighter_images():
+        pygame.image.save(img, path("images", f"{name}.png"))
+    for name, img in sprites.glitch_images().items():
+        pygame.image.save(img, path("images", f"{name}.png"))
+        pygame.image.save(sprites.flash(img), path("images", f"{name}_flash.png"))
     s = pygame.Surface((180, 14), pygame.SRCALPHA)                # PLATFORM
     pygame.draw.rect(s, (60, 25, 100), (0, 0, 180, 14), border_radius=4)
-    pygame.draw.line(s, cyan, (4, 1), (175, 1), 2)
+    pygame.draw.line(s, (80, 230, 255), (4, 1), (175, 1), 2)
     pygame.image.save(s, path("images", "platform.png"))
     print("wrote images/*.png")
+
+
+def make_brawl_sfx():
+    """Hit sounds for the brawler: punch, kick, crit, counter, specials, boss."""
+    def thump(freq, length, decay, noise, gain):
+        n = int(length * SR)
+        t = np.arange(n) / SR
+        body = np.sin(2 * np.pi * np.cumsum(freq * (1 + 2 * np.exp(-t * 40))) / SR)
+        return gain * (body * (1 - noise) + rng.uniform(-1, 1, n) * noise) * env(n, decay)
+
+    write_wav(path("sounds", "punch.wav"), thump(140, 0.12, 30, 0.45, 0.7))
+    write_wav(path("sounds", "kick_hit.wav"), thump(90, 0.18, 22, 0.35, 0.8))
+    write_wav(path("sounds", "whiff.wav"), 0.2 * hat(0.08) * 3)
+    crit = thump(110, 0.25, 14, 0.4, 0.7)
+    crit[: int(0.2 * SR)] += 0.3 * tone([1320, 1760], 0.2, 14)
+    write_wav(path("sounds", "crit.wav"), crit)
+    n = int(0.5 * SR)
+    t = np.arange(n) / SR
+    clang = sum(np.sin(2 * np.pi * f * t) for f in (523, 784, 1046, 1568)) / 4 * env(n, 7)
+    write_wav(path("sounds", "counter.wav"), 0.6 * clang + thump(80, 0.5, 10, 0.3, 0.5))
+    write_wav(path("sounds", "slam.wav"), thump(50, 0.7, 6, 0.5, 0.9))
+    n = int(0.4 * SR)
+    t = np.arange(n) / SR
+    write_wav(path("sounds", "special.wav"),
+              0.5 * np.sin(2 * np.pi * np.cumsum(300 + 1500 * t / 0.4) / SR) * env(n, 5) + thump(120, 0.4, 12, 0.3, 0.4))
+    write_wav(path("sounds", "windup.wav"), 0.25 * tone([220, 233], 0.25, 8))
+    write_wav(path("sounds", "reflect.wav"), 0.5 * tone([1760, 2637], 0.25, 12))
+    write_wav(path("sounds", "select.wav"), 0.4 * tone([660, 990, 1320], 0.3, 10))
+    write_wav(path("sounds", "boss_roar.wav"), thump(45, 1.2, 3, 0.6, 0.9))
+    print("wrote brawl sounds")
 
 
 if __name__ == "__main__":
     make_images()
     make_sfx()
-    make_stems()
+    make_brawl_sfx()
+    if "--no-music" not in sys.argv:
+        make_stems()

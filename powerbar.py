@@ -8,18 +8,22 @@ class PowerBar:
         self.max_combo = 0
         self.score = 0
         self.flex_beats = 0
+        self.special = 0.0        # 0..1; full = the fighter's special move is ready
+        self.counters = 0
+        self.finishers = 0
         self.counts = {"PERFECT": 0, "GOOD": 0, "MISS": 0}
         self.errors = []          # signed timing errors, for calibration
 
-    # ---------- shots ----------
-    def register_shot(self, tier, error):
-        """Returns True when this shot triggers FLEX MODE."""
+    # ---------- attacks ----------
+    def register_attack(self, tier, error):
+        """Returns True when this attack triggers FLEX MODE."""
         self.counts[tier] += 1
         self.errors.append(error)
         if tier == "MISS":
             self.combo = 0
             return False
         if tier == "PERFECT":
+            self.special = min(1.0, self.special + settings.POWER_PER_PERFECT)
             self.combo += 1
             self.max_combo = max(self.max_combo, self.combo)
             if self.combo % settings.FLEX_AT == 0:
@@ -52,9 +56,11 @@ class PowerBar:
         return 2 if self.combo >= settings.COMBO_X2 else 1
 
     @property
-    def power(self):
-        """0..1 fill of the POWER bar toward the next FLEX."""
-        return 1.0 if self.flex else (self.combo % settings.FLEX_AT) / settings.FLEX_AT
+    def special_ready(self):
+        return self.special >= 1.0
+
+    def add_points(self, points):
+        self.score += points * self.multiplier
 
     @property
     def total(self):

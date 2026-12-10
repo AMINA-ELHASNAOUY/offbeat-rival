@@ -23,6 +23,8 @@ class Spawner:
         if i != self.index:                       # new part of the song
             self.index = i
             game.banner(name, subtitle)
+            if name == "THE DROP":
+                game.spawn_boss()
         if not kinds or not every or beat % every:
             return
         for _ in range(count):

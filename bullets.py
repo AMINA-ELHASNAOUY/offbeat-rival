@@ -1,17 +1,30 @@
-"""Bullets for both sides. Collisions are point-in-Rect checks (course: Rect collisions)."""
+"""Projectiles: the Shooter's shots (which you can punch back) and floor shockwaves."""
 import math
+
+from pgzero.rect import Rect
 
 import settings
 
 
-class Bullet:
-    radius = settings.BULLET_RADIUS
-    colour = settings.WHITE
+class EnemyBullet:
+    radius = 8
 
-    def __init__(self, x, y, angle, speed):
+    def __init__(self, x, y, target):
+        angle = math.atan2(target[1] - y, target[0] - x)
         self.x, self.y = x, y
-        self.vx, self.vy = math.cos(angle) * speed, math.sin(angle) * speed
+        self.vx = math.cos(angle) * settings.ENEMY_BULLET_SPEED
+        self.vy = math.sin(angle) * settings.ENEMY_BULLET_SPEED
+        self.reflected = False        # punched back: now it hurts Glitches
         self.dead = False
+
+    @property
+    def pos(self):
+        return (self.x, self.y)
+
+    def reflect(self, direction):
+        self.reflected = True
+        self.vx = direction * settings.ENEMY_BULLET_SPEED * 2.2
+        self.vy = -40
 
     def update(self, dt):
         self.x += self.vx * dt
@@ -19,33 +32,37 @@ class Bullet:
         if not (-20 < self.x < settings.WIDTH + 20 and -20 < self.y < settings.GROUND_Y + 4):
             self.dead = True
 
-    @property
-    def pos(self):
-        return (self.x, self.y)
-
-
-class PlayerBullet(Bullet):
-    def __init__(self, x, y, angle, tier, pierce=False):
-        super().__init__(x, y, angle, settings.BULLET_SPEED)
-        self.tier = tier
-        self.pierce = pierce
-        self.already_hit = set()       # a piercing shot hits each Glitch once
-        self.colour = settings.GOLD if pierce or tier == "PERFECT" else settings.NEON_CYAN
-
     def draw(self, screen):
-        tail = (self.x - self.vx * 0.02, self.y - self.vy * 0.02)
-        screen.draw.line(tail, self.pos, self.colour)
-        screen.draw.filled_circle(self.pos, self.radius + (2 if self.pierce else 0), self.colour)
-
-
-class EnemyBullet(Bullet):
-    radius = 7
-
-    def __init__(self, x, y, target):
-        angle = math.atan2(target[1] - y, target[0] - x)
-        super().__init__(x, y, angle, settings.ENEMY_BULLET_SPEED)
-
-    def draw(self, screen):
-        screen.draw.filled_circle(self.pos, self.radius + 3, (120, 30, 60))
-        screen.draw.filled_circle(self.pos, self.radius, settings.RED)
+        outer, inner = ((140, 100, 20), settings.GOLD) if self.reflected else ((120, 30, 60), settings.RED)
+        screen.draw.filled_circle(self.pos, self.radius + 4, outer)
+        screen.draw.filled_circle(self.pos, self.radius, inner)
         screen.draw.filled_circle(self.pos, 3, settings.WHITE)
+
+
+class Shockwave:
+    """Runs along the floor. The Bass Boss's hurt you (jump!); Krush's hurt Glitches."""
+
+    def __init__(self, x, direction, owner, speed=settings.SHOCKWAVE_SPEED):
+        self.x = float(x)
+        self.direction = direction
+        self.owner = owner            # "boss" or "player"
+        self.speed = speed
+        self.life = 1.6
+        self.already_hit = set()
+        self.dead = False
+
+    @property
+    def rect(self):
+        return Rect(int(self.x - 22), settings.GROUND_Y - 34, 44, 34)
+
+    def update(self, dt):
+        self.x += self.direction * self.speed * dt
+        self.life -= dt
+        if self.life <= 0 or not (-40 < self.x < settings.WIDTH + 40):
+            self.dead = True
+
+    def draw(self, screen):
+        colour = settings.NEON_PINK if self.owner == "boss" else settings.GOLD
+        for i, h in enumerate((34, 24, 14)):
+            x = self.x - self.direction * i * 16
+            screen.draw.filled_rect(Rect(int(x - 6), settings.GROUND_Y - h, 12, h), colour)

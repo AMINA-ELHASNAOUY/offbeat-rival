@@ -1,25 +1,11 @@
 # OFFBEAT
 
-> Neon City lost the beat. Shoot on it to bring the music back.
+> Neon City lost the beat. Pick a fighter and punch on it to bring the music back.
 
-A 2D rhythm brawler made with **Pygame Zero** for *Practices in Software Development* (Sichuan University).
-Every shot is judged against the music as **PERFECT**, **GOOD** or **MISS**, and the Glitches only move on the beat.
+A 2D **rhythm beat-'em-up** made with **Pygame Zero** for *Practices in Software Development* (Sichuan University).
+Every punch and kick is judged against the music as **PERFECT**, **GOOD** or **MISS**, and the Glitches only move on the beat.
 
-![status](https://img.shields.io/badge/build-week%203%20of%206-ff4fd8)
-
-## The idea: bring the beat back
-
-The song is split into three layers that fade in and out with how well you play:
-
-| Combo | What you hear | What you see |
-| --- | --- | --- |
-| 0 | **Drums** only | pink windows in the skyline |
-| 10 | + **Bass** comes back, score ×2 | cyan windows light up |
-| 25 | + **Lead** melody comes back, score ×4 | gold windows light up |
-| 50 | **FLEX MODE**: piercing shots for 8 beats | the screen flashes gold |
-
-Miss a shot and your combo resets, so the music falls apart again. Each Glitch you destroy in a chain
-plays the next note of a melody, timed to the beat, so a good run sounds like a song you're playing yourself.
+![status](https://img.shields.io/badge/build-week%204%20of%206-ff4fd8)
 
 ## Run it
 
@@ -34,50 +20,78 @@ Assets are generated, not downloaded. To rebuild them: `python tools/make_assets
 
 | Input | Action |
 | --- | --- |
-| Mouse | Aim |
-| Left click | Shoot, judged on the beat (PERFECT = 3-bullet fan, MISS = combo reset) |
+| `J` / left click | **Punch** |
+| `K` / right click | **Kick** (longer reach, more knockback) |
+| `L` | **Special move** (when the bar is full) |
 | `A` `D` / `←` `→` | Move |
-| `SPACE` / `W` / `↑` | Jump (twice for a double jump) |
+| `SPACE` / `W` / `↑` | Jump |
 | `S` / `↓` | Drop through a platform |
 | `[` `]` | Shift the audio offset by 10 ms |
 | `ESC` | Back to menu |
 
-### Demo keys (for presentations)
+## How to fight
 
-With `DEMO_KEYS = True` in `settings.py`: `1`–`4` spawn a Blip / Bouncer / Shooter / Splitter,
-`5` adds +10 combo (hear the next music layer come back), `6` starts FLEX MODE, `0` ends the song.
-A label on screen shows when they're on. Set it to `False` for normal play.
+| On the beat... | You get |
+| --- | --- |
+| **PERFECT** hit | **CRIT**: double damage, hit-freeze, enemies fly; fills your special bar |
+| Hit an enemy **on the beat it swings** (it flashes and shows `!` first) | **COUNTER**: triple damage and the enemy is stunned for 2 beats |
+| Punch, punch, kick on **three beats in a row** | **FINISHER**: +4 damage and a huge launch |
+| Punch a Shooter's bullet on the beat | **RETURN!**: it flies back and hurts Glitches |
+| A **MISS** | your combo resets, and the music falls apart |
 
-**Tip:** the crosshair closes and turns gold on every beat, so you can keep your eyes on the enemies.
-With Bluetooth headphones, play once and use the offset the results screen suggests.
+### Bring the beat back
+
+The song is split into three layers that fade in and out with your combo:
+**drums** only at the start, the **bass** returns at combo 10 (score ×2), the **lead** melody at 25 (×4),
+and **FLEX MODE** at 50 (every hit is a crit for 8 beats, and you heal 1 heart).
+The skyline's windows light up with each layer, and each kill in a chain plays the next note of a melody.
+
+## The fighters
+
+| Fighter | Style | Special move (`L`) |
+| --- | --- | --- |
+| **NOVA** | Fast, double jump, 3 hearts | **Rising Uppercut**: launches everyone near her |
+| **KRUSH** | Slow, double damage, 4 hearts | **Earthquake Slam**: shockwaves run both ways along the floor |
+| **BLITZ** | Fastest, quickest attacks, 3 hearts | **Lightning Dash**: dashes through a whole line of enemies |
+
+A special used on the beat (PERFECT) does 1.5× damage.
 
 ## The Glitches
 
-| Glitch | Move on the beat | HP |
+| Glitch | What it does on the beat | HP |
 | --- | --- | --- |
-| **Blip** | Steps one tile toward you every beat | 2 |
-| **Bouncer** | Flashes, then jumps at you every 2 beats. Hit it mid-air | 3 |
-| **Shooter** | Flashes on beat 3, fires at you on beat 4 | 3 |
-| **Splitter** | Steps every 2 beats; splits into 2 Blips when destroyed | 3 |
+| **Blip** | Steps toward you; next to you, winds up and punches | 3 |
+| **Bouncer** | Flashes, then jumps at you every 2 beats; its landing hurts | 4 |
+| **Shooter** | Charges on beat 3, fires on beat 4; keeps its distance | 4 |
+| **Splitter** | Slow, long-reach swing; splits into 2 Blips | 6 |
+| **Bass Boss** | Arrives at the drop. 8-beat pattern: windup → floor **SLAM** (jump the shockwaves) → stomp → windup → **CHARGE** | 60 |
 
-The song decides when they spawn: Blips in Verse 1, Bouncers in the Chorus, Shooters in Verse 2,
-Splitters in the Bridge, double spawns in the Build-up, and everything at the Drop.
-You have 3 hearts; survive the whole 2-minute song to win.
+The song decides what spawns: Blips in Verse 1, Bouncers in the Chorus, Shooters in Verse 2,
+Splitters in the Bridge, double spawns in the Build-up, and the Bass Boss at the Drop.
+Survive the song to win; beat the boss to restore the beat.
+
+### Demo keys (for presentations)
+
+With `DEMO_KEYS = True` in `settings.py`: `1`–`4` spawn a Blip / Bouncer / Shooter / Splitter,
+`5` adds +10 combo, `6` starts FLEX MODE, `7` fills the special bar, `8` brings in the Bass Boss, `0` ends the song.
+A label on screen shows when they're on. Set it to `False` for normal play.
 
 ## Project structure
 
 ```
-main.py        game states (MENU / PLAY / RESULTS), input, collisions, drawing
+main.py        game states (MENU / SELECT / PLAY / RESULTS), combat rules, input, drawing
 beat.py        BeatClock: song time, beat numbers, judging
 layers.py      Layers: the 3 music stems, faded in and out by combo
 powerbar.py    PowerBar: combo, multiplier, score, FLEX MODE, rank
 glitches.py    Glitch base class + Blip, Bouncer, Shooter, Splitter (each overrides act())
+boss.py        BassBoss: a Glitch subclass with an 8-beat attack pattern
 spawner.py     Spawner: the setlist decides what spawns and when
-fighter.py     Fighter: movement, gravity, double jump, one-way platforms, hearts
-bullets.py     PlayerBullet / EnemyBullet
+fighter.py     Fighter: 3 fighters' stats, poses, attack hitboxes, specials, platforms, hearts
+bullets.py     EnemyBullet (can be punched back) and Shockwave
 effects.py     particles, floating text, screen shake
 settings.py    every tunable number and colour
-tools/make_assets.py   generates sprites, sound effects and the song stems
+tools/make_assets.py   generates sound effects and the song stems
+tools/sprites.py       draws the fighters (every pose, both directions), Glitches and the boss
 ```
 
 ## How the beat works
@@ -97,13 +111,13 @@ PERFECT if |error| <= 0.10 s, GOOD if <= 0.20 s, else MISS
 
 | Topic | Where |
 | --- | --- |
-| Actor & images | fighter, 4 Glitches with white flash frames, platforms |
+| Actor & images | 3 fighters × 9 poses × 2 directions, Glitches with flash frames, the boss |
 | `update()` / `draw()` | beat checks every frame; state machine picks what to draw |
-| Keyboard & mouse | `on_key_down`, `on_mouse_move`, `on_mouse_down` |
-| Gravity & jump (HW3) | double jump, one-way platforms, Bouncer arcs |
-| Rect collisions | `collidepoint` for bullets, `colliderect` for contact damage |
-| Multiple shots (HW1) | PERFECT fires a 3-bullet fan |
-| Lives & score | 3 hearts, combo multiplier, rank, saved high score |
+| Keyboard & mouse | `on_key_down` for fighting, `on_mouse_move` hover cards, `on_mouse_down` punch/kick |
+| Gravity & jump (HW3) | jumps, one-way platforms, knockback arcs, Bouncer leaps |
+| Rect collisions | attack hitboxes (`colliderect`), bullets (`collidepoint`), shockwaves |
+| OOP & inheritance | `Glitch` → Blip / Bouncer / Shooter / Splitter / `BassBoss` |
+| Lives & score | hearts per fighter, combo multiplier, rank, saved high score |
 | Music & sounds | 3 synced music stems, kill-melody notes, sound effects |
 
 ## Plan
@@ -112,8 +126,9 @@ PERFECT if |error| <= 0.10 s, GOOD if <= 0.20 s, else MISS
 - [x] **Week 2 · Shooting**: mouse aim, bullets, PERFECT / GOOD / MISS, triple shot
 - [x] **Week 3 · Glitches**: 4 enemy types, collisions, hearts
 - [x] *(early)* combo, FLEX MODE, song-section spawns, music layers
-- [ ] **Week 4 · Power moves**: Nova's uppercut, Krush's ground slam, Blitz's dash-punch, triggered on the beat
-- [ ] **Week 5 · Boss & menus**: Bass Boss at the drop, fighter select with different stats, hover buttons
+- [x] **Week 4 · Brawler + power moves**: punch / kick on the beat, crits, counters, finishers, the three specials
+- [x] *(early)* **Week 5 · Boss & menus**: Bass Boss at the drop, fighter select with stats and mouse hover
+- [ ] **Week 5 · More**: 2 more songs / speeds, more boss patterns, tutorial screen
 - [ ] **Week 6 · Polish**: art, timing tests, bug fixes, final demo
 
 ## Documents
