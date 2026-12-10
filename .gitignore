@@ -5,3 +5,4 @@ tools/_*.wav
 highscore.json
 logs/
 models/rival_memory.json
+save.json

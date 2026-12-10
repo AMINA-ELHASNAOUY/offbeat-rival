@@ -28,6 +28,8 @@ pgzrun main.py                  # or: python main.py
 | `L` | `/` | **Throw** up close (beats blocking). Press it when grabbed to **tech** |
 | `I` | `;` | **Special** (costs half the meter) |
 
+**Backstage:** `1`–`5` buy a bonus · `P` listen to the Beat Lock · `J` play it back · `ENTER` go to the fight
+
 `TAB` shows/hides the rival's read · `F2` shows hitboxes and frame states · `[` `]` audio offset · `ESC` pause
 
 ## The fighting system
@@ -50,6 +52,21 @@ Real fighting-game rules, driven by **frame data** at a fixed 60 steps per secon
 | **NOVA** | All-rounder, 100 HP | **Rising Uppercut**: invincible launcher that beats jump-ins |
 | **KRUSH** | Slow, 120 HP, ×1.25 damage | **Earthquake Slam**: a low shockwave across the floor |
 | **BLITZ** | Fastest walk, 1 frame faster on every move, 92 HP | **Lightning Dash**: crosses the screen in a blink |
+
+## Coins, Backstage and the Beat Lock
+
+- **Beat Coins** burst out of good plays (arcade mode): an on-beat hit drops 1, a throw 1, a tech 2, a counter 3,
+  a K.O. 12. Walk over them to collect them before they vanish.
+- Every 16 beats a **golden note** floats down. Grab it **on the beat** for 5 coins and a chunk of special meter
+  (off the beat: 1 coin).
+- Between arcade fights you go **BACKSTAGE**:
+  - **The shop**: bonuses for the next fight: IRON BODY (+20 health), CHARGED UP (start with a full special),
+    IN THE GROOVE (on-beat hits +45%), COIN MAGNET (3× pickup range), and **SIGNAL JAMMER**, which scrambles
+    the rival's read on you for 20 seconds (her panel shows `SIGNAL JAMMED!`).
+  - **The Beat Lock** (`puzzle.py`): a speaker plays a rhythm over two bars; play it back with `J` on exactly
+    those notes and nothing else. Solve it for coins plus a free bonus. Fight 1 uses on-beat notes only;
+    later locks are longer and syncopated. 3 tries.
+- Coins are saved in `save.json`.
 
 ## The AI rival
 
@@ -109,6 +126,8 @@ match.py       a best-of-3 match: hit detection, blocking rules, throws, shockwa
 fighter.py     a fighter as a frame-data state machine; Intent = what a controller "presses"
 controllers.py keyboard controllers for player 1 / player 2
 ai.py          Telemetry, StyleModel, Strategist (bandit), AIController
+coins.py       Beat Coins and golden notes
+puzzle.py      the Beat Lock rhythm puzzle
 beat.py        BeatClock: song time and PERFECT / GOOD / MISS judging
 layers.py      the 3 music stems that return with your on-beat streak
 effects.py     particles, floating text, screen shake
@@ -138,6 +157,7 @@ models/  data/  reports/      the trained model, its dataset and its evaluation
 - [x] **Week 2 · Shooting**: mouse aim, timing judgement (first prototype)
 - [x] **Week 3 · Enemies**: 4 Glitch types, combo, music layers
 - [x] **Week 4 · OFFBEAT: RIVAL**: 1v1 frame-data fighting, the learning AI rival, trained style classifier
+- [x] *(early)* **Week 5**: Beat Coins, golden notes, Backstage shop, the Beat Lock puzzle
 - [ ] **Week 5**: per-player profiles (she remembers *each* player), more specials, tutorial
 - [ ] **Week 6**: playtests with classmates, balance from match logs, final report and demo
 

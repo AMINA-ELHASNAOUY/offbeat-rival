@@ -18,11 +18,13 @@ from pgzero.rect import Rect
 import settings
 from ai import AIController
 from beat import BeatClock
+from coins import CoinField
 from controllers import KeyboardController
 from effects import Effects
 from fighter import Fighter
 from layers import Layers
 from match import Match
+from puzzle import BeatLock
 
 TITLE = settings.TITLE
 WIDTH = settings.WIDTH
@@ -65,6 +67,21 @@ def card_rect(i):
     return Rect(60 + i * 290, 92, 260, 330)
 
 
+def shop_rect(i):
+    return Rect(490, 112 + i * 64, 430, 56)
+
+
+LOCK_PANEL = Rect(40, 100, 420, 330)
+
+
+def load_save():
+    try:
+        with open(os.path.join(HERE, settings.SAVE_FILE)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"coins": 0}
+
+
 class Game:
     def __init__(self):
         self.clock = BeatClock()
@@ -87,6 +104,14 @@ class Game:
         self.announcement = ("", 0.0, "round")
         self.result = None
         self.state_time = time.perf_counter()
+        self.save = load_save()
+        self.perks = set()                     # bonuses bought for the next fight
+        self.coinfield = CoinField()
+        self.lock = None
+        self.shop_flash = (None, 0.0)
+        self.last_beat = -1
+        self.ko_paid = False
+        self.active_perks = []
 
     # ---------- helpers used by the match ----------
     def play(self, name, volume=1.0):
@@ -104,6 +129,16 @@ class Game:
         m = self.match
         human = m.controllers[fighter.side].human
         head = (fighter.x, fighter.y - 150)
+        if kind == "hit" and human:
+            target = info["target"]
+            if info["counter"]:
+                self.drop("counter", target.x, target.y - 90)
+            elif detail == "throw":
+                self.drop("throw", target.x, target.y - 90)
+            elif info["on_beat"]:
+                self.drop("onbeat_hit", target.x, target.y - 90)
+        if kind == "tech" and human:
+            self.drop("tech", fighter.x, fighter.y - 90)
         if kind == "onbeat" and human:
             self.effects.popup("ON BEAT" if detail == "GOOD" else "PERFECT BEAT", head, settings.GOLD, 24, 0.45)
         elif kind == "hit":
@@ -139,6 +174,70 @@ class Game:
         elif kind == "match_over":
             self.play("select")
 
+    # ---------- coins ----------
+    @property
+    def coins(self):
+        return self.save.get("coins", 0)
+
+    def write_save(self):
+        try:
+            with open(os.path.join(HERE, settings.SAVE_FILE), "w") as f:
+                json.dump(self.save, f)
+        except OSError:
+            pass
+
+    def got_coins(self, value, pos, golden=False, on_beat=False, quiet=False):
+        self.save["coins"] = self.coins + value
+        self.write_save()
+        if golden:
+            self.effects.popup(f"+{value} {'ON THE BEAT!' if on_beat else ''}".strip(), pos, settings.COIN, 34, 0.9)
+            self.effects.burst(pos, settings.COIN, n=20, speed=260)
+            self.play("perfect" if on_beat else "good")
+        else:
+            self.effects.popup(f"+{value}", pos, settings.COIN, 22, 0.4)
+            self.play("good", 0.35)
+
+    def drop(self, reason, x, y):
+        if self.mode == "arcade" and settings.COINS_FOR.get(reason):
+            self.coinfield.burst(x, y, settings.COINS_FOR[reason])
+
+    def buy(self, i):
+        pid, name, price, _ = settings.SHOP[i]
+        if pid in self.perks:
+            return
+        if self.coins < price:
+            self.shop_flash = (i, 0.4)
+            self.play("miss", 0.6)
+            return
+        self.save["coins"] = self.coins - price
+        self.write_save()
+        self.perks.add(pid)
+        self.play("select")
+        self.effects.popup(name + "!", shop_rect(i).center, settings.GOLD, 34, 0.8)
+
+    def to_backstage(self):
+        self.lock = BeatLock(self.rung, self.clock)
+        self.layers.start()
+        self.clock.start()
+        self.set_state("BACKSTAGE")
+
+    def lock_action(self):
+        if self.lock and self.lock.state == "ready":
+            self.lock.begin()
+
+    def collect_lock(self):
+        lk = self.lock
+        if lk.state == "solved" and not getattr(lk, "paid", False):
+            lk.paid = True
+            self.save["coins"] = self.coins + lk.reward
+            self.write_save()
+            free = [p for p in settings.SHOP if p[0] not in self.perks]
+            if free:
+                pick = random.choice(free)
+                self.perks.add(pick[0])
+                lk.prize = pick[1]
+            self.effects.burst(LOCK_PANEL.center, settings.COIN, n=40, speed=360)
+
     # ---------- flow ----------
     def set_state(self, s):
         self.state = s
@@ -155,10 +254,25 @@ class Game:
             rival, level, shadow = self.ladder_rival()
             fighters = [Fighter(self.picks[0], 0), Fighter(rival, 1, shadow=shadow)]
             self.controllers = [human, AIController(level=level)]
+            me = fighters[0]
+            if "iron" in self.perks:
+                me.stats["hp"] += 20
+                me.reset_round()
+            if "charged" in self.perks:
+                me.meter = settings.METER_MAX
+            if "groove" in self.perks:
+                me.beat_bonus = 1.45
+            if "jammer" in self.perks:
+                self.controllers[1].jam_until = 100 + 20 * 60
         else:
             fighters = [Fighter(self.picks[0], 0), Fighter(self.picks[1], 1)]
             self.controllers = [human, KeyboardController("p2")]
         self.effects = Effects()
+        self.coinfield = CoinField()
+        self.ko_paid = False
+        self.last_beat = -1
+        self.active_perks = sorted(self.perks)
+        self.perks = set()                     # bonuses last one fight
         self.layers.start()
         self.clock.start()
         self.match = Match(fighters, self.controllers, self.clock, host=self, mode=self.mode)
@@ -174,7 +288,8 @@ class Game:
             ai.strategist.save()
             self.save_log(ai)
         won = m.winner == 0
-        self.result = dict(won=won, winner=m.fighters[m.winner], stats=m.stats, ai=ai)
+        self.result = dict(won=won, winner=m.fighters[m.winner], stats=m.stats, ai=ai,
+                           coins=self.coinfield.collected)
         self.set_state("RESULT")
 
     def save_log(self, ai):
@@ -191,7 +306,7 @@ class Game:
         r = self.result
         if self.mode == "arcade" and r["won"] and self.rung < len(LADDER) - 1:
             self.rung += 1
-            self.set_state("LADDER")
+            self.to_backstage()
         elif self.mode == "arcade" and r["won"]:
             self.set_state("CHAMPION")
         else:
@@ -214,7 +329,7 @@ class Game:
             self.picking = 1
             return
         if self.mode == "arcade":
-            self.set_state("LADDER")
+            self.to_backstage()
         else:
             self.start_match()
 
@@ -223,6 +338,15 @@ class Game:
         self.effects.update(dt)
         text, t, kind = self.announcement
         self.announcement = (text, max(0.0, t - dt), kind)
+        f, t = self.shop_flash
+        self.shop_flash = (f, max(0.0, t - dt))
+        if self.state == "BACKSTAGE":
+            self.layers.set_combo(99)
+            self.layers.update(dt)
+            if self.lock:
+                self.lock.update(self)
+                self.collect_lock()
+            return
         if self.state != "FIGHT" or self.paused:
             return
         m = self.match
@@ -240,6 +364,20 @@ class Game:
         self.pulse = max(0.0, self.pulse - dt * 4)
         humans = [i for i in range(2) if m.controllers[i].human]
         self.layers.set_combo(max(m.streak[i] for i in humans))
+        if self.mode == "arcade":
+            beat = self.clock.beat_number()
+            if m.phase == "fight" and beat != self.last_beat and beat % settings.GOLDEN_EVERY == settings.GOLDEN_EVERY - 1:
+                self.coinfield.spawn_note()
+            self.last_beat = beat
+            if m.phase in ("ko", "over") and m.round_winner == 0 and not self.ko_paid:
+                self.ko_paid = True
+                loser = m.fighters[1]
+                self.drop("ko", loser.x, loser.y - 60)
+            if m.phase == "intro":
+                self.ko_paid = False
+            radius = settings.COIN_PICKUP * (3 if "magnet" in self.active_perks else 1)
+            if m.phase != "over":
+                self.coinfield.update(dt, m.fighters[0], radius, self.clock, self)
         self.layers.update(dt)
         if m.phase == "over":
             m.over_time = getattr(m, "over_time", 0.0) + dt
@@ -279,6 +417,24 @@ def on_key_down(key):
         for c in g.controllers:
             if c.human and c.key_down(key, at):
                 break
+        return
+    if s == "BACKSTAGE":
+        shop_keys = (keys.K_1, keys.K_2, keys.K_3, keys.K_4, keys.K_5)  # noqa: F821
+        if key in shop_keys:
+            g.buy(shop_keys.index(key))
+        elif key in (keys.P, keys.SPACE):  # noqa: F821
+            g.lock_action()
+        elif key == keys.J:  # noqa: F821
+            if g.lock and g.lock.state in ("listen", "repeat"):
+                g.lock.press(at, g)
+            else:
+                g.lock_action()
+        elif key == keys.RETURN:  # noqa: F821
+            g.layers.stop()
+            g.set_state("LADDER")
+        elif key == keys.ESCAPE:  # noqa: F821
+            g.layers.stop()
+            g.set_state("MENU")
         return
     if s == "MENU":
         if key in (keys.W, keys.UP):  # noqa: F821
@@ -336,6 +492,19 @@ def on_mouse_move(pos):
 
 def on_mouse_down(pos, button):
     g = game
+    if g.state == "BACKSTAGE":
+        for i in range(len(settings.SHOP)):
+            if shop_rect(i).collidepoint(pos):
+                g.buy(i)
+        if LOCK_PANEL.collidepoint(pos):
+            if g.lock and g.lock.state in ("listen", "repeat"):
+                g.lock.press(time.perf_counter(), g)
+            else:
+                g.lock_action()
+        if Rect(WIDTH // 2 - 160, 470, 320, 46).collidepoint(pos):
+            g.layers.stop()
+            g.set_state("LADDER")
+        return
     if g.state == "MENU":
         for i in range(len(MENU_ITEMS)):
             if menu_rect(i).collidepoint(pos):
@@ -383,6 +552,7 @@ def draw():
     screen.draw.filled_rect(Rect(0, settings.GROUND_Y, WIDTH, HEIGHT - settings.GROUND_Y), settings.FLOOR)  # noqa: F821
     screen.draw.line((0, settings.GROUND_Y), (WIDTH, settings.GROUND_Y), settings.NEON_PINK)  # noqa: F821
     {"MENU": draw_menu, "HOWTO": draw_howto, "SELECT": draw_select, "LADDER": draw_ladder,
+     "BACKSTAGE": draw_backstage,
      "FIGHT": draw_fight, "RESULT": draw_result, "CHAMPION": draw_champion}[game.state]()
     game.effects.apply_shake(screen)  # noqa: F821
 
@@ -403,6 +573,8 @@ def draw_menu():
         screen.draw.rect(r, settings.GOLD if on else (80, 60, 120))  # noqa: F821
         txt(item, r.center, 36, settings.GOLD if on else settings.WHITE)
     txt("W/S or mouse to choose · ENTER or click", (WIDTH / 2, 520), 22, settings.GREY, outline=False)
+    coin_icon(WIDTH - 110, 30, 11)
+    txt(str(game.coins), (WIDTH - 94, 30), 32, settings.COIN, "midleft")
 
 
 def draw_howto():
@@ -415,10 +587,12 @@ def draw_howto():
         ("CHAINS", "jab > jab > kick > special, when the hit connects"),
         ("BLOCKING", "lows must be crouch-blocked, jump attacks must be stand-blocked"),
         ("THE RIVAL", "reads your style every second and changes strategy; she remembers you"),
+        ("COINS", "hit on the beat, counter, tech, K.O. her; grab golden notes ON the beat"),
+        ("BACKSTAGE", "spend coins on bonuses; solve the BEAT LOCK for a free chest"),
         ("ALSO", "TAB: show/hide her read   F2: hitboxes   [ ]: audio offset   ESC: pause"),
     ]
     for i, (a, b) in enumerate(rows):
-        y = 112 + i * 38
+        y = 100 + i * 34
         txt(a, (250, y), 28, settings.GOLD, "midright")
         txt(b, (270, y), 25, settings.WHITE, "midleft", outline=False)
     txt("VERSUS: player 2 uses ARROWS + , . / ;", (WIDTH / 2, 500), 24, settings.NEON_CYAN, outline=False)
@@ -452,6 +626,97 @@ def draw_select():
         screen.draw.text(f"I: {st['special']}", center=(r.centerx, r.y + 315), fontsize=20, color=settings.GOLD)  # noqa: F821
     hint = "A/D or mouse · J / ENTER / click to pick" if game.picking == 0 else "ARROWS · , or ENTER to pick"
     txt(hint, (WIDTH / 2, 470), 26, settings.WHITE)
+
+
+def coin_icon(x, y, r=10):
+    screen.draw.filled_circle((x, y), r, (150, 100, 10))  # noqa: F821
+    screen.draw.filled_circle((x, y), r - 3, settings.COIN)  # noqa: F821
+
+
+def draw_backstage():
+    g = game
+    t = time.perf_counter()
+    shade(Rect(20, 14, WIDTH - 40, 512), 225)
+    txt("BACKSTAGE", (WIDTH / 2, 48), 60, settings.NEON_PINK)
+    coin_icon(WIDTH - 150, 48, 13)
+    txt(f"{g.coins}", (WIDTH - 130, 48), 40, settings.COIN, "midleft")
+    rival, level, shadow = g.ladder_rival()
+    txt(f"next: {'SHADOW ' if shadow else ''}{settings.FIGHTERS[rival]['title']} ({settings.AI_LEVELS[level]['name']})",
+        (40, 48), 24, settings.GREY, "midleft", outline=False)
+
+    # ---- the Beat Lock ----
+    lk = g.lock
+    p = LOCK_PANEL
+    screen.draw.filled_rect(p, (20, 10, 42))  # noqa: F821
+    screen.draw.rect(p, settings.COIN)  # noqa: F821
+    txt("THE BEAT LOCK", (p.centerx, p.y + 26), 36, settings.COIN)
+    screen.draw.text(f"Repeat the rhythm to open the chest: +{lk.reward} coins + a free bonus",  # noqa: F821
+                     center=(p.centerx, p.y + 56), fontsize=19, color=settings.WHITE)
+    phase, slot = lk.position() if lk.state in ("listen", "repeat") else ("", -1)
+    pad_w = (p.width - 40) // lk.slots
+    for i in range(lk.slots):
+        r = Rect(p.x + 20 + i * pad_w, p.y + 110, pad_w - 4, 54 if i % 2 == 0 else 40)
+        colour = (50, 35, 80) if i % 2 == 0 else (38, 26, 62)
+        if lk.state == "solved" or (lk.state in ("ready", "failed") and lk.played):
+            colour = settings.COIN if i in lk.pattern else colour
+        if phase == "listen" and i in lk.pattern and i <= slot:
+            colour = settings.COIN if i != slot else settings.WHITE
+        if phase == "repeat":
+            if i in lk.hit:
+                colour = (80, 230, 120)
+        if i in lk.mistakes:
+            colour = settings.RED
+        screen.draw.filled_rect(r, colour)  # noqa: F821
+        if slot == i:
+            screen.draw.rect(r.inflate(4, 4), settings.WHITE)  # noqa: F821
+    for b in range(lk.beats):
+        screen.draw.text(str(b % 4 + 1), center=(p.x + 20 + b * 2 * pad_w + pad_w // 2 - 2, p.y + 180),  # noqa: F821
+                         fontsize=18, color=settings.GREY)
+    if lk.state == "ready":
+        msg = "Press P (or click here) to LISTEN"
+        if lk.tries < settings.LOCK_TRIES:
+            msg = f"Not quite. {lk.tries} tries left. P to listen again"
+        colour = settings.WHITE
+    elif lk.state == "listen" or phase == "countdown":
+        msg, colour = ("LISTEN...", settings.COIN) if phase != "countdown" else ("get ready...", settings.GREY)
+    elif lk.state == "repeat":
+        msg, colour = "YOUR TURN: press J on the notes!", settings.NEON_CYAN
+    elif lk.state == "solved":
+        prize = getattr(lk, "prize", "")
+        msg, colour = f"UNLOCKED! +{lk.reward} coins" + (f" + {prize}" if prize else ""), (80, 230, 120)
+    else:
+        msg, colour = "The lock stays shut this time.", settings.RED
+    txt(msg, (p.centerx, p.y + 225), 28, colour)
+    chest = Rect(p.centerx - 50, p.y + 255, 100, 60)
+    screen.draw.filled_rect(chest, (110, 60, 20))  # noqa: F821
+    lid = Rect(chest.x - 4, chest.y - (26 if lk.state == "solved" else 14), 108, 18)
+    screen.draw.filled_rect(lid, (150, 85, 30))  # noqa: F821
+    screen.draw.filled_rect(Rect(chest.centerx - 8, chest.y + 10, 16, 20), settings.COIN)  # noqa: F821
+    if lk.state == "solved":
+        for k in range(5):
+            coin_icon(chest.x + 18 + k * 16, chest.y - 4 - (k % 2) * 6, 7)
+
+    # ---- the shop ----
+    txt("BONUSES FOR THE NEXT FIGHT", (705, 92), 26, settings.NEON_CYAN)
+    for i, (pid, name, price, desc) in enumerate(settings.SHOP):
+        r = shop_rect(i)
+        owned = pid in g.perks
+        flash = g.shop_flash[0] == i and g.shop_flash[1] > 0
+        shade(r, 230)
+        screen.draw.rect(r, settings.RED if flash else (80, 230, 120) if owned else (90, 70, 130))  # noqa: F821
+        screen.draw.text(f"{i + 1}", midleft=(r.x + 12, r.centery), fontsize=30, color=settings.GREY)  # noqa: F821
+        screen.draw.text(name, topleft=(r.x + 40, r.y + 7), fontsize=26, color=settings.WHITE)  # noqa: F821
+        screen.draw.text(desc, topleft=(r.x + 40, r.y + 31), fontsize=18, color=settings.GREY)  # noqa: F821
+        if owned:
+            screen.draw.text("READY", midright=(r.right - 12, r.centery), fontsize=26, color=(80, 230, 120))  # noqa: F821
+        else:
+            coin_icon(r.right - 58, r.centery, 9)
+            screen.draw.text(str(price), midleft=(r.right - 44, r.centery), fontsize=28,  # noqa: F821
+                             color=settings.COIN if g.coins >= price else settings.GREY)
+    go = Rect(WIDTH // 2 - 160, 470, 320, 46)
+    screen.draw.filled_rect(go, (60, 25, 100) if int(t * 2) % 2 else (80, 35, 130))  # noqa: F821
+    screen.draw.rect(go, settings.GOLD)  # noqa: F821
+    txt("ENTER: TO THE FIGHT", go.center, 30, settings.GOLD)
 
 
 def memory_size():
@@ -515,6 +780,13 @@ def draw_hud():
             x = 120 + k * 22 if side == 0 else WIDTH - 120 - k * 22
             on = m.wins[side] > k
             d.filled_circle((x, 80), 7, settings.GOLD if on else (60, 45, 80))
+    if game.mode == "arcade":
+        coin_icon(30, 112, 10)
+        d.text(str(game.coins), midleft=(46, 112), fontsize=28, color=settings.COIN)
+        if game.active_perks:
+            names = {p[0]: p[1] for p in settings.SHOP}
+            d.text(" · ".join(names[p] for p in game.active_perks), midleft=(16, 136), fontsize=17,
+                   color=(80, 230, 120))
     box = Rect(WIDTH // 2 - 40, 10, 80, 54)
     d.filled_rect(box, (20, 10, 40))
     d.rect(box, settings.NEON_PINK)
@@ -558,7 +830,9 @@ def draw_ai_panel(ai):
         d.filled_rect(Rect(r.x + 104, y - 5, 120, 10), (40, 30, 60))
         d.filled_rect(Rect(r.x + 104, y - 5, int(120 * p), 10), settings.NEON_PINK if style == top else (120, 80, 160))
         d.text(f"{p * 100:3.0f}%", midleft=(r.x + 230, y), fontsize=17, color=settings.WHITE)
-    d.text(f"STRATEGY: {ai.strategy}", midleft=(r.x + 10, r.y + 152), fontsize=22, color=settings.GOLD)
+    jammed = game.match.ticks < ai.jam_until
+    d.text("SIGNAL JAMMED!" if jammed else f"STRATEGY: {ai.strategy}", midleft=(r.x + 10, r.y + 152), fontsize=22,
+           color=settings.RED if jammed else settings.GOLD)
     q = ai.strategist.q[ai.style]
     best = max(q, key=q.get)
     d.text(f"learned vs {ai.style}: {best} ({q[best]:+.2f})", midleft=(r.x + 10, r.y + 176), fontsize=17,
@@ -597,6 +871,7 @@ def draw_fight():
                 screen.draw.rect(hb, settings.RED)  # noqa: F821
             label = f"{f.state} {f.move_name} {f.move_frame if f.move else ''}"
             screen.draw.text(label, midbottom=(f.x, f.y - 175), fontsize=18, color=settings.WHITE)  # noqa: F821
+    game.coinfield.draw(screen, game.clock.phase())  # noqa: F821
     game.effects.draw(screen)  # noqa: F821
     draw_hud()
     text, t, kind = game.announcement
@@ -642,8 +917,11 @@ def draw_result():
         txt(f"You fight like a {read} player ({100 * styles.count(read) / len(styles):.0f}% of her reads)",
             (WIDTH / 2, 368), 28, settings.WHITE)
         txt(f"Her best answer so far: {best}  ·  she will remember this", (WIDTH / 2, 400), 26, settings.NEON_CYAN)
-    nxt = "next fight" if game.mode == "arcade" and r["won"] else "menu"
-    txt(f"ANY KEY: {nxt}", (WIDTH / 2, 480), 28, settings.GOLD)
+    if game.mode == "arcade":
+        coin_icon(WIDTH / 2 - 120, 440, 11)
+        txt(f"+{r['coins']} coins this fight  ·  wallet {game.coins}", (WIDTH / 2 - 102, 440), 28, settings.COIN, "midleft")
+    nxt = "backstage" if game.mode == "arcade" and r["won"] and game.rung < len(LADDER) - 1 else "menu"
+    txt(f"ANY KEY: {nxt}", (WIDTH / 2, 485), 28, settings.GOLD)
 
 
 def draw_champion():

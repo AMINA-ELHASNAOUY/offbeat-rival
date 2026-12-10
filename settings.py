@@ -104,6 +104,27 @@ MODEL_FILE = "models/style_model.json"
 MEMORY_FILE = "models/rival_memory.json"
 LOG_DIR = "logs"
 
+# ---------------- coins, backstage shop, Beat Lock puzzle ----------------
+COINS_FOR = {"onbeat_hit": 1, "counter": 3, "tech": 2, "throw": 1, "ko": 12}
+COIN_LIFE = 7.0           # seconds before a coin on the floor disappears
+COIN_PICKUP = 46          # px from the fighter's centre (the MAGNET bonus widens it)
+GOLDEN_EVERY = 16         # beats between golden notes
+GOLDEN_REWARD = (5, 1)    # coins if grabbed on the beat / off the beat
+GOLDEN_METER = 15
+# id: (name, price, description). Bonuses last for the next fight.
+SHOP = (
+    ("iron", "IRON BODY", 12, "+20 max health"),
+    ("charged", "CHARGED UP", 10, "start with a full special"),
+    ("groove", "IN THE GROOVE", 15, "on-beat hits: +45% damage instead of +30%"),
+    ("magnet", "COIN MAGNET", 6, "pick up coins from 3x further away"),
+    ("jammer", "SIGNAL JAMMER", 18, "scrambles her read on you for 20 s"),
+)
+# Beat Lock: (beats in the pattern, eighth-note hits, reward coins)
+LOCKS = ((8, 3, 12), (8, 4, 18), (8, 5, 26))
+LOCK_WINDOW = 0.13        # seconds either side of a note
+LOCK_TRIES = 3
+SAVE_FILE = "save.json"
+
 # ---------------- colours (neon city) ----------------
 BG_DARK = (12, 6, 30)
 BG_PULSE = (34, 12, 60)
@@ -114,6 +135,7 @@ GOLD = (255, 210, 80)
 RED = (255, 70, 90)
 WHITE = (240, 240, 255)
 GREY = (140, 130, 170)
+COIN = (255, 200, 40)
 DARK = (8, 4, 20)
 
 HIGHSCORE_FILE = "highscore.json"

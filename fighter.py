@@ -28,7 +28,8 @@ class Fighter:
     def __init__(self, name, side, shadow=False):
         self.name = name
         self.side = side                       # 0 = left (player 1), 1 = right
-        self.stats = settings.FIGHTERS[name]
+        self.stats = dict(settings.FIGHTERS[name])      # a copy: bonuses can change it
+        self.beat_bonus = settings.ON_BEAT_DAMAGE
         self.prefix = "shadow_" if shadow else ""
         self.actor = Actor(f"{self.prefix}{name}_idle0_r")
         self.meter = 0

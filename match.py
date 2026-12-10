@@ -169,7 +169,7 @@ class Match:
     def hit(self, att, dfn, m, damage_override=None):
         counter = dfn.state == "attack" and not dfn.in_recovery
         scale = max(0.4, 1 - settings.COMBO_SCALING * dfn.combo)
-        dmg = damage_override or m["damage"] * att.stats["power"] * (settings.ON_BEAT_DAMAGE if att.on_beat else 1)
+        dmg = damage_override or m["damage"] * att.stats["power"] * (att.beat_bonus if att.on_beat else 1)
         dmg = max(1, round(dmg * scale * (1.2 if counter else 1)))
         dfn.hp -= dmg
         dfn.combo += 1

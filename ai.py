@@ -178,6 +178,7 @@ class AIController:
         self.dmg_dealt = self.dmg_taken = 0
         self.last_read = self.last_adapt = 0
         self.log = []                              # rows for the match log (read by the game)
+        self.jam_until = 0                         # SIGNAL JAMMER bonus: her read is scrambled until this tick
         self.pending = None
 
     # ---------- learning ----------
@@ -200,6 +201,12 @@ class AIController:
             self.dmg_dealt += opp_hp - opp.hp
         self.hp_seen = (me.hp, opp.hp)
 
+        if t < self.jam_until:                     # jammed: she sees noise instead of you
+            if t % 15 == 0:
+                noise = [random.random() for _ in settings.STYLES]
+                self.probs = {st: v / sum(noise) for st, v in zip(settings.STYLES, noise)}
+                self.style = random.choice(settings.STYLES)
+            return
         if t - self.last_read >= settings.READ_EVERY * 60 and self.telemetry.ready:
             self.last_read = t
             self.probs = self.model.predict(self.telemetry.features())
