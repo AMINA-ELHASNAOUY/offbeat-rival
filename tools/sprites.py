@@ -56,6 +56,20 @@ POSES = {
                  back_leg=((36, 74), (24, 92), (18, 112)), front_leg=((48, 74), (62, 92), (68, 112))),
     "dash": pose(lean=8, front_arm=((56, 40), (70, 44), (83, 46)), back_arm=((30, 40), (18, 46), (6, 42)),
                  back_leg=((38, 74), (22, 86), (8, 96)), front_leg=((50, 74), (60, 92), (62, 112))),
+    # ---- OFFBEAT: RIVAL fighting-game poses ----
+    "crouch": pose(lift=24, back_leg=((36, 98), (22, 100), (28, 112)), front_leg=((48, 98), (66, 96), (60, 112))),
+    "block": pose(lean=-2, front_arm=((54, 38), (66, 48), (60, 24)), back_arm=((28, 38), (46, 52), (58, 30))),
+    "crouch_block": pose(lift=24, back_leg=((36, 98), (22, 100), (28, 112)), front_leg=((48, 98), (66, 96), (60, 112)),
+                         front_arm=((54, 38), (66, 48), (60, 24)), back_arm=((28, 38), (46, 52), (58, 30))),
+    "low": pose(lift=24, back_leg=((36, 98), (22, 100), (28, 112)), front_leg=((48, 98), (66, 96), (60, 112)),
+                front_arm=((54, 40), (68, 44), (82, 46)), back_arm=((28, 38), (22, 52), (34, 44))),
+    "sweep": pose(lift=30, lean=-4, back_leg=((36, 104), (22, 104), (26, 112)), front_leg=((48, 104), (66, 108), (84, 112)),
+                  front_arm=((54, 38), (48, 56), (40, 70)), back_arm=((28, 38), (14, 54), (8, 70))),
+    "air_kick": pose(back_leg=((36, 74), (30, 86), (38, 96)), front_leg=((48, 74), (66, 84), (82, 98)),
+                     front_arm=((54, 38), (64, 30), (70, 20)), back_arm=((28, 38), (14, 34), (6, 24))),
+    "grab": pose(lean=4, front_arm=((54, 38), (70, 40), (83, 46)), back_arm=((28, 38), (52, 44), (76, 50)),
+                 back_leg=((36, 74), (26, 92), (20, 112))),
+    "flex": pose(front_arm=((54, 36), (72, 30), (66, 10)), back_arm=((28, 36), (10, 30), (16, 10))),
 }
 
 
@@ -152,18 +166,43 @@ def draw_fighter(name, pose_name):
     return surf
 
 
-FIGHTER_POSES = ["idle0", "idle1", "run", "jump", "punch", "kick", "hurt"]
+FIGHTER_POSES = ["idle0", "idle1", "run", "jump", "punch", "kick", "hurt",
+                 "crouch", "block", "crouch_block", "low", "sweep", "air_kick", "grab", "flex"]
+FIGHTER_SCALE = 1.3        # 1v1 duels: bigger fighters
 SPECIAL_POSE = {"nova": "uppercut", "krush": "slam", "blitz": "dash"}
 
 
+def knocked_down(name):
+    """Lying on the floor: the hurt pose rotated onto its back."""
+    hurt = draw_fighter(name, "hurt")
+    lying = pygame.transform.rotate(hurt, 78)
+    canvas = pygame.Surface((FW, FH), pygame.SRCALPHA)
+    canvas.blit(lying, lying.get_rect(midbottom=(FW // 2 - 6, FH + 10)))
+    return canvas
+
+
+def shadow(img):
+    """The champion: a dark mirror of your fighter with glowing edges."""
+    dark = img.copy()
+    dark.fill((70, 40, 120, 255), special_flags=pygame.BLEND_RGBA_MULT)
+    glow = pygame.mask.from_surface(img).outline()
+    if len(glow) > 2:
+        pygame.draw.lines(dark, (200, 120, 255), True, glow, 1)
+    return dark
+
+
 def fighter_images():
-    """Yields (name, surface) for every fighter pose, in both facing directions."""
+    """Yields (name, surface) for every fighter pose, both directions, plus the shadow champion versions."""
     for name in FIGHTER_STYLE:
-        for pose_name in FIGHTER_POSES + ["special"]:
-            real = SPECIAL_POSE[name] if pose_name == "special" else pose_name
-            img = draw_fighter(name, real)
-            yield f"{name}_{pose_name}_r", img
-            yield f"{name}_{pose_name}_l", pygame.transform.flip(img, True, False)
+        for pose_name in FIGHTER_POSES + ["special", "down"]:
+            if pose_name == "down":
+                img = knocked_down(name)
+            else:
+                img = draw_fighter(name, SPECIAL_POSE[name] if pose_name == "special" else pose_name)
+            img = pygame.transform.smoothscale(img, (int(FW * FIGHTER_SCALE), int(FH * FIGHTER_SCALE)))
+            for prefix, version in (("", img), ("shadow_", shadow(img))):
+                yield f"{prefix}{name}_{pose_name}_r", version
+                yield f"{prefix}{name}_{pose_name}_l", pygame.transform.flip(version, True, False)
 
 
 # ---------------- Glitch brawlers ----------------

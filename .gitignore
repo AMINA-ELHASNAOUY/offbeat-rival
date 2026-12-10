@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
 .DS_Store
-tools/_offbeat_tmp.wav
+tools/_*.wav
 highscore.json
+logs/
+models/rival_memory.json

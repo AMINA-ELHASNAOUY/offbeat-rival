@@ -22,8 +22,8 @@ class Layers:
             self.volume[name] = self.target[name] = 1.0 if self.need[name] == 0 else 0.0
             self.sounds[name].stop()
             self.sounds[name].set_volume(self.volume[name])
-        for name in self.names:          # start together, after volumes are set
-            self.sounds[name].play()
+        for name in self.names:          # start together, after volumes are set; loop for long matches
+            self.sounds[name].play(loops=-1)
 
     def stop(self):
         for snd in self.sounds.values():

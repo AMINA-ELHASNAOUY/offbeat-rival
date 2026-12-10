@@ -1,11 +1,13 @@
-# OFFBEAT
+# OFFBEAT: RIVAL
 
-> Neon City lost the beat. Pick a fighter and punch on it to bring the music back.
+> **She learns how you fight.**
 
-A 2D **rhythm beat-'em-up** made with **Pygame Zero** for *Practices in Software Development* (Sichuan University).
-Every punch and kick is judged against the music as **PERFECT**, **GOOD** or **MISS**, and the Glitches only move on the beat.
+A 1v1 rhythm fighting game made with **Pygame Zero** for *Practices in Software Development* (Sichuan University).
+Your rival is an AI that watches how you play, classifies your fighting style with a **trained model**, and
+**learns which strategy beats you** — and she remembers you next time. Attacks started on the beat hit harder.
 
 ![status](https://img.shields.io/badge/build-week%204%20of%206-ff4fd8)
+![classifier](https://img.shields.io/badge/style%20classifier-86.7%25%20CV%20accuracy-50e6ff)
 
 ## Run it
 
@@ -14,134 +16,141 @@ pip install pgzero numpy
 pgzrun main.py                  # or: python main.py
 ```
 
-Assets are generated, not downloaded. To rebuild them: `python tools/make_assets.py` (needs `ffmpeg`).
-
 ## Controls
 
-| Input | Action |
-| --- | --- |
-| `J` / left click | **Punch** |
-| `K` / right click | **Kick** (longer reach, more knockback) |
-| `L` | **Special move** (when the bar is full) |
-| `A` `D` / `←` `→` | Move |
-| `SPACE` / `W` / `↑` | Jump |
-| `S` / `↓` | Drop through a platform |
-| `[` `]` | Shift the audio offset by 10 ms |
-| `ESC` | Back to menu |
-
-## How to fight
-
-| On the beat... | You get |
-| --- | --- |
-| **PERFECT** hit | **CRIT**: double damage, hit-freeze, enemies fly; fills your special bar |
-| Hit an enemy **on the beat it swings** (it flashes and shows `!` first) | **COUNTER**: triple damage and the enemy is stunned for 2 beats |
-| Punch, punch, kick on **three beats in a row** | **FINISHER**: +4 damage and a huge launch |
-| Punch a Shooter's bullet on the beat | **RETURN!**: it flies back and hurts Glitches |
-| A **MISS** | your combo resets, and the music falls apart |
-
-### Bring the beat back
-
-The song is split into three layers that fade in and out with your combo:
-**drums** only at the start, the **bass** returns at combo 10 (score ×2), the **lead** melody at 25 (×4),
-and **FLEX MODE** at 50 (every hit is a crit for 8 beats, and you heal 1 heart).
-The skyline's windows light up with each layer, and each kill in a chain plays the next note of a melody.
-
-## The fighters
-
-| Fighter | Style | Special move (`L`) |
+| Player 1 | Player 2 (versus) | Action |
 | --- | --- | --- |
-| **NOVA** | Fast, double jump, 3 hearts | **Rising Uppercut**: launches everyone near her |
-| **KRUSH** | Slow, double damage, 4 hearts | **Earthquake Slam**: shockwaves run both ways along the floor |
-| **BLITZ** | Fastest, quickest attacks, 3 hearts | **Lightning Dash**: dashes through a whole line of enemies |
+| `A` `D` | `←` `→` | Walk. **Hold away from her to block** |
+| `W` | `↑` | Jump |
+| `S` | `↓` | Crouch (`S` + away = **low block**) |
+| `J` | `,` | Punch (crouching: low punch) |
+| `K` | `.` | Kick (crouching: **sweep**, knocks down) |
+| `L` | `/` | **Throw** up close (beats blocking). Press it when grabbed to **tech** |
+| `I` | `;` | **Special** (costs half the meter) |
 
-A special used on the beat (PERFECT) does 1.5× damage.
+`TAB` shows/hides the rival's read · `F2` shows hitboxes and frame states · `[` `]` audio offset · `ESC` pause
 
-## The Glitches
+## The fighting system
 
-| Glitch | What it does on the beat | HP |
+Real fighting-game rules, driven by **frame data** at a fixed 60 steps per second (`settings.MOVES`):
+
+| Rule | How it works |
+| --- | --- |
+| Startup / active / recovery | Every move has exact frame counts; a whiffed move can be **punished** in its recovery |
+| High / low / overhead | Lows must be **crouch-blocked**, jump attacks must be **stand-blocked**, mids either way |
+| Throws | Beat blocking; break them with a well-timed **tech** |
+| Chains | jab → jab → kick → special, but only when the previous hit **connects** |
+| Counter hits | Hit someone during their attack's startup: more damage and hitstun |
+| Combo scaling | Each extra hit in a combo does 12 % less |
+| **On the beat** | An attack started on the beat does **+30 % damage** and recovers 30 % faster |
+| Bring the beat back | Chain on-beat attacks and the music layers return: bass at 5, lead at 12 |
+
+| Fighter | Style | Special (`I`) |
 | --- | --- | --- |
-| **Blip** | Steps toward you; next to you, winds up and punches | 3 |
-| **Bouncer** | Flashes, then jumps at you every 2 beats; its landing hurts | 4 |
-| **Shooter** | Charges on beat 3, fires on beat 4; keeps its distance | 4 |
-| **Splitter** | Slow, long-reach swing; splits into 2 Blips | 6 |
-| **Bass Boss** | Arrives at the drop. 8-beat pattern: windup → floor **SLAM** (jump the shockwaves) → stomp → windup → **CHARGE** | 60 |
+| **NOVA** | All-rounder, 100 HP | **Rising Uppercut**: invincible launcher that beats jump-ins |
+| **KRUSH** | Slow, 120 HP, ×1.25 damage | **Earthquake Slam**: a low shockwave across the floor |
+| **BLITZ** | Fastest walk, 1 frame faster on every move, 92 HP | **Lightning Dash**: crosses the screen in a blink |
 
-The song decides what spawns: Blips in Verse 1, Bouncers in the Chorus, Shooters in Verse 2,
-Splitters in the Bridge, double spawns in the Build-up, and the Bass Boss at the Drop.
-Survive the song to win; beat the boss to restore the beat.
+## The AI rival
 
-### Demo keys (for presentations)
+```
+  your play  ─►  Telemetry  ─►  StyleModel  ─►  Strategist  ─►  AIController  ─►  buttons
+                 8 features     "RUSHDOWN 72%"  bandit picks a   reacts with a
+                 over the last  (trained        counter-strategy human delay
+                 6 seconds      classifier)     and learns       (9–24 frames)
+```
 
-With `DEMO_KEYS = True` in `settings.py`: `1`–`4` spawn a Blip / Bouncer / Shooter / Splitter,
-`5` adds +10 combo, `6` starts FLEX MODE, `7` fills the special bar, `8` brings in the Bass Boss, `0` ends the song.
-A label on screen shows when they're on. Set it to `False` for normal play.
+1. **Telemetry** (`ai.py`): a sliding 6-second window of how you play: attack rate, distance, jump rate,
+   how often you block when threatened, share of low attacks, throw rate, how much you walk forward, idle time.
+2. **StyleModel**: a nearest-centroid classifier over z-scored features with softmax confidence. It labels you
+   RUSHDOWN, TURTLE, JUMPER, LOW SPAM, KEEPAWAY or BALANCED, every second.
+3. **Strategist**: a multi-armed bandit per style. It tries counter-strategies (PRESSURE, COUNTER, GRAPPLER,
+   ANTI-AIR, LOW GUARD, BALANCED), scores each by *damage dealt − damage taken*, and keeps what works.
+   It starts from the designer's guess (`settings.COUNTER_PLAN`) and **saves what it learns** to `models/rival_memory.json`.
+4. **AIController**: plays through the same `Intent` interface as a keyboard. She only "sees" you as you were
+   `react` frames ago (24 for the Rookie, 9 for the Champion), so she has to read you, not cheat.
+   She also prefers to attack **on the beat**, so a player who listens can predict her.
+
+### Training the classifier
+
+```bash
+python tools/train_style_model.py     # ~10 s: data generation, training, cross-validation, report
+python tools/make_report_charts.py    # charts for the report (needs matplotlib)
+```
+
+`tools/sim.py` runs the **real game rules headless**. Scripted players of each style fight the rival for
+180 one-minute matches; every second their telemetry becomes a training sample (`data/style_dataset.csv`,
+~7,500 rows). Results are in [`reports/style_model.md`](reports/style_model.md):
+**86.7 % 5-fold cross-validated accuracy** over 6 styles (chance = 16.7 %).
+
+| | |
+| --- | --- |
+| ![centroids](reports/style_centroids.png) | ![confusion](reports/confusion.png) |
+
+Example from a test match against a scripted player who switches from rushdown to turtle to jumper.
+The rival's read follows each switch, and her strategy changes in response:
+
+![last match](reports/last_match.png)
+
+In headless tests at level 3, the rival beat scripted turtle, jumper and keepaway players in every match,
+and rushdown players in 3 of 4.
+
+## Modes
+
+- **Arcade**: three fights, Fighter → Contender → **your own Shadow** (the Champion AI). After each fight the
+  results screen tells you what she learned about you.
+- **Versus**: two players on one keyboard.
 
 ## Project structure
 
 ```
-main.py        game states (MENU / SELECT / PLAY / RESULTS), combat rules, input, drawing
-beat.py        BeatClock: song time, beat numbers, judging
-layers.py      Layers: the 3 music stems, faded in and out by combo
-powerbar.py    PowerBar: combo, multiplier, score, FLEX MODE, rank
-glitches.py    Glitch base class + Blip, Bouncer, Shooter, Splitter (each overrides act())
-boss.py        BassBoss: a Glitch subclass with an 8-beat attack pattern
-spawner.py     Spawner: the setlist decides what spawns and when
-fighter.py     Fighter: 3 fighters' stats, poses, attack hitboxes, specials, platforms, hearts
-bullets.py     EnemyBullet (can be punched back) and Shockwave
+main.py        screens (menu, select, ladder, fight, results), HUD, the rival's live read panel
+match.py       a best-of-3 match: hit detection, blocking rules, throws, shockwaves, rounds, K.O.
+fighter.py     a fighter as a frame-data state machine; Intent = what a controller "presses"
+controllers.py keyboard controllers for player 1 / player 2
+ai.py          Telemetry, StyleModel, Strategist (bandit), AIController
+beat.py        BeatClock: song time and PERFECT / GOOD / MISS judging
+layers.py      the 3 music stems that return with your on-beat streak
 effects.py     particles, floating text, screen shake
-settings.py    every tunable number and colour
-tools/make_assets.py   generates sound effects and the song stems
-tools/sprites.py       draws the fighters (every pose, both directions), Glitches and the boss
+settings.py    every number: frame data, fighters, AI levels, strategies
+tools/sim.py                  headless match runner + scripted style players
+tools/train_style_model.py    data generation, training, cross-validation, report
+tools/make_report_charts.py   charts for the report
+tools/make_assets.py          generates sounds, music stems and (via tools/sprites.py) every sprite
+models/  data/  reports/      the trained model, its dataset and its evaluation
 ```
-
-## How the beat works
-
-`BeatClock` is the only place that knows what time it is in the song. Each input is timestamped
-*before* any other code runs, then judged against the nearest beat:
-
-```python
-nearest = round(t / spb) * spb      # closest beat
-error   = t - nearest               # signed: negative = early
-PERFECT if |error| <= 0.10 s, GOOD if <= 0.20 s, else MISS
-```
-
-`new_beats()` returns every beat that started since the last frame, so a slow frame never makes a Glitch skip a move.
 
 ## Course topics used
 
 | Topic | Where |
 | --- | --- |
-| Actor & images | 3 fighters × 9 poses × 2 directions, Glitches with flash frames, the boss |
-| `update()` / `draw()` | beat checks every frame; state machine picks what to draw |
-| Keyboard & mouse | `on_key_down` for fighting, `on_mouse_move` hover cards, `on_mouse_down` punch/kick |
-| Gravity & jump (HW3) | jumps, one-way platforms, knockback arcs, Bouncer leaps |
-| Rect collisions | attack hitboxes (`colliderect`), bullets (`collidepoint`), shockwaves |
-| OOP & inheritance | `Glitch` → Blip / Bouncer / Shooter / Splitter / `BassBoss` |
-| Lives & score | hearts per fighter, combo multiplier, rank, saved high score |
-| Music & sounds | 3 synced music stems, kill-melody notes, sound effects |
+| Actor & images | 3 fighters × 17 poses × 2 directions + the shadow champion versions |
+| `update()` / `draw()` | fixed 60 Hz simulation inside `update(dt)`; a state machine picks the screen |
+| Keyboard & mouse | `on_key_down` / `on_key_up` for two players, mouse hover and click on menus and cards |
+| Gravity & jump | jump arcs, launches, knockdowns |
+| Rect collisions | hitboxes vs hurtboxes (`colliderect`), visible with `F2` |
+| OOP | `Fighter` state machine; every controller shares one `read()` interface |
+| Lives & score | HP, rounds, timer, combo scaling, results stats |
 
 ## Plan
 
-- [x] **Week 1 · Setup**: window, fighter, gravity and jump, beat clock plays the song
-- [x] **Week 2 · Shooting**: mouse aim, bullets, PERFECT / GOOD / MISS, triple shot
-- [x] **Week 3 · Glitches**: 4 enemy types, collisions, hearts
-- [x] *(early)* combo, FLEX MODE, song-section spawns, music layers
-- [x] **Week 4 · Brawler + power moves**: punch / kick on the beat, crits, counters, finishers, the three specials
-- [x] *(early)* **Week 5 · Boss & menus**: Bass Boss at the drop, fighter select with stats and mouse hover
-- [ ] **Week 5 · More**: 2 more songs / speeds, more boss patterns, tutorial screen
-- [ ] **Week 6 · Polish**: art, timing tests, bug fixes, final demo
-
-## Documents
-
-- [`docs/OFFBEAT-proposal.pptx`](docs/OFFBEAT-proposal.pptx): the original proposal
-- [`docs/research.md`](docs/research.md): related open-source games and what OFFBEAT takes from each
+- [x] **Week 1 · Setup**: window, fighter, gravity and jump, beat clock
+- [x] **Week 2 · Shooting**: mouse aim, timing judgement (first prototype)
+- [x] **Week 3 · Enemies**: 4 Glitch types, combo, music layers
+- [x] **Week 4 · OFFBEAT: RIVAL**: 1v1 frame-data fighting, the learning AI rival, trained style classifier
+- [ ] **Week 5**: per-player profiles (she remembers *each* player), more specials, tutorial
+- [ ] **Week 6**: playtests with classmates, balance from match logs, final report and demo
 
 ## References
 
-- [PHASE](https://github.com/koh-gt/phase-rhythm-shooter) by koh-gt (MIT): a rhythm twin-stick shooter.
-  OFFBEAT borrows *ideas* from it (no code): one music clock for the whole game, judging each input at the
-  moment it arrived with a calibration offset, and kills that play notes in key.
-- [Metronomicon](https://github.com/MarcoZorn/Metronomicon) by MarcoZorn: combo that brings music layers back.
+- [CounterShift](https://github.com/simra-imran-1/CounterShift) (MIT): an adaptive boss that classifies the player's
+  style in real time. OFFBEAT: RIVAL takes the idea of a visible telemetry → style → counter-strategy loop (no code copied).
+- [PixelBrawl](https://github.com/carsslann/PixelBrawl): a Pygame fighting game; its design (frame data, high/low
+  blocking, throws, chains) informed ours. No code copied (it has no license).
+- [PHASE](https://github.com/koh-gt/phase-rhythm-shooter) (MIT): one music clock for the whole game, judging inputs
+  at the moment they arrive.
+- [Metronomicon](https://github.com/MarcoZorn/Metronomicon): music layers that return with the combo.
+- More in [`docs/research.md`](docs/research.md).
 
 ## Author
 

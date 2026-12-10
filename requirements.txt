@@ -1,2 +1,3 @@
 pgzero>=1.2
 numpy
+matplotlib   # optional: tools/make_report_charts.py

@@ -1,11 +1,11 @@
-"""OFFBEAT, a rhythm beat-'em-up in Pygame Zero.
+"""OFFBEAT: RIVAL, a 1v1 rhythm fighting game in Pygame Zero.
 
-Neon City lost the beat. Pick a fighter and punch on it to bring the music back:
-PERFECT hits are crits, hitting an enemy on the beat it swings is a COUNTER,
-punch-punch-kick on three beats in a row is a FINISHER, and the Bass Boss waits at the drop.
+Your rival is an AI that watches how you fight, classifies your play style with a trained
+model, and learns which strategy beats you. Attacks started on the beat hit harder.
 
 Run:  pgzrun main.py     (or: python main.py)
 """
+import csv
 import json
 import os
 import random
@@ -13,40 +13,24 @@ import time
 
 import pgzrun  # noqa: F401  (lets `python main.py` work too)
 import pygame
-from pgzero.actor import Actor
 from pgzero.rect import Rect
 
 import settings
+from ai import AIController
 from beat import BeatClock
-from boss import BassBoss
-from bullets import Shockwave
+from controllers import KeyboardController
 from effects import Effects
 from fighter import Fighter
-from glitches import Bouncer
 from layers import Layers
-from powerbar import PowerBar
-from spawner import Spawner
+from match import Match
 
 TITLE = settings.TITLE
 WIDTH = settings.WIDTH
 HEIGHT = settings.HEIGHT
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def load_highscore():
-    try:
-        with open(os.path.join(HERE, settings.HIGHSCORE_FILE)) as f:
-            return int(json.load(f).get("best", 0))
-    except (OSError, ValueError):
-        return 0
-
-
-def save_highscore(score):
-    try:
-        with open(os.path.join(HERE, settings.HIGHSCORE_FILE), "w") as f:
-            json.dump({"best": score}, f)
-    except OSError:
-        pass
+MENU_ITEMS = ("ARCADE", "VERSUS", "HOW TO PLAY")
+# arcade ladder: (rival index into "the other two fighters" or None = your shadow, AI level)
+LADDER = ((0, 2), (1, 3), (None, 4))
 
 
 class City:
@@ -57,7 +41,7 @@ class City:
         self.buildings, self.windows = [], []
         x = 0
         while x < WIDTH:
-            w, h = rnd.randint(60, 120), rnd.randint(120, 330)
+            w, h = rnd.randint(60, 120), rnd.randint(140, 360)
             self.buildings.append(Rect(x, settings.GROUND_Y - h, w, h))
             for wy in range(settings.GROUND_Y - h + 14, settings.GROUND_Y - 20, 22):
                 for wx in range(x + 10, x + w - 14, 18):
@@ -65,18 +49,20 @@ class City:
                         self.windows.append((Rect(wx, wy, 8, 10), rnd.randint(0, 2)))
             x += w + rnd.randint(4, 20)
 
-    def draw(self, screen, layers_on):
+    def draw(self, screen, lit):
         for b in self.buildings:
-            screen.draw.filled_rect(b, (24, 12, 48))
-        colours = tuple(tuple(int(c * 0.55) for c in col)
-                        for col in (settings.NEON_PINK, settings.NEON_CYAN, settings.GOLD))
-        for rect, group in self.windows:
-            screen.draw.filled_rect(rect, colours[group] if group < layers_on else (34, 20, 60))
+            screen.draw.filled_rect(b, (22, 11, 44))
+        cols = tuple(tuple(int(c * 0.45) for c in col) for col in (settings.NEON_PINK, settings.NEON_CYAN, settings.GOLD))
+        for rect, g in self.windows:
+            screen.draw.filled_rect(rect, cols[g] if g < lit else (32, 18, 56))
+
+
+def menu_rect(i):
+    return Rect(WIDTH // 2 - 150, 250 + i * 62, 300, 50)
 
 
 def card_rect(i):
-    """Fighter-select card i (0..2): also the mouse hover area."""
-    return Rect(60 + i * 290, 92, 260, 340)
+    return Rect(60 + i * 290, 92, 260, 330)
 
 
 class Game:
@@ -84,387 +70,181 @@ class Game:
         self.clock = BeatClock()
         self.layers = Layers()
         self.city = City()
-        self.platforms = [Actor("platform", topleft=p) for p in settings.PLATFORMS]
-        self.best = load_highscore()
-        self.choice = "nova"
-        self.hover = None
-        self.reset()
-        self.state = "MENU"
-        self.state_time = time.perf_counter()
-
-    def reset(self):
-        self.fighter = Fighter(self.choice)
-        self.glitches = []
-        self.enemy_bullets = []
-        self.shockwaves = []
         self.effects = Effects()
-        self.power = PowerBar()
-        self.spawner = Spawner()
-        self.notes = []                 # (song time, note index): kill melody, quantised to the beat
-        self.kill_streak = 0
+        self.state = "MENU"
+        self.menu_index = 0
+        self.mode = "arcade"
+        self.picks = ["nova", "krush"]
+        self.picking = 0                       # which player is choosing on the select screen
+        self.match = None
+        self.controllers = [None, None]
+        self.rung = 0
+        self.show_ai = True
+        self.show_boxes = False
+        self.paused = False
+        self.acc = 0.0
         self.pulse = 0.0
-        self.hitstop = 0.0
-        self.chain = []                 # [(beat, attack)] of on-beat hits in a row
-        self.boss = None
-        self.boss_defeated = False
-        self.dash_hits = set()
-        self.dash_mult = 1.0
-        self.banner_text = ("", "")
-        self.banner_time = 0.0
-        self.layers_on = {name: name == "DRUMS" for name in self.layers.names}
-        self.won = False
-        self.new_best = False
-
-    # ---------- small helpers used by other classes ----------
-    def play(self, name):
-        getattr(sounds, name).play()  # noqa: F821  (Pygame Zero built-in)
-
-    def banner(self, title, subtitle):
-        self.banner_text = (title, subtitle)
-        self.banner_time = 2.0
-
-    def popup(self, text, pos, colour=settings.WHITE, size=32, life=0.6):
-        self.effects.popup(text, pos, colour, size, life)
-
-    # ---------- state changes ----------
-    def set_state(self, state):
-        self.state = state
+        self.announcement = ("", 0.0, "round")
+        self.result = None
         self.state_time = time.perf_counter()
 
-    def to_select(self):
-        self.layers.stop()
-        self.clock.stop()
-        self.set_state("SELECT")
+    # ---------- helpers used by the match ----------
+    def play(self, name, volume=1.0):
+        snd = getattr(sounds, name)  # noqa: F821  (Pygame Zero built-in)
+        snd.set_volume(volume)
+        snd.play()
 
-    def start(self):
-        self.reset()
-        self.play("select")
-        self.set_state("PLAY")
+    def announce(self, kind, text):
+        self.announcement = (text, 1.4 if kind != "ko" else 2.4, kind)
+        self.play({"round": "select", "fight": "flex", "ko": "boss_roar"}[kind], 0.7)
+        if kind == "ko":
+            self.effects.kick(18)
+
+    def on_event(self, kind, fighter, detail, info):
+        m = self.match
+        human = m.controllers[fighter.side].human
+        head = (fighter.x, fighter.y - 150)
+        if kind == "onbeat" and human:
+            self.effects.popup("ON BEAT" if detail == "GOOD" else "PERFECT BEAT", head, settings.GOLD, 24, 0.45)
+        elif kind == "hit":
+            target = info["target"]
+            spot = ((fighter.x + target.x) / 2, target.y - 80)
+            big = info["counter"] or info["on_beat"]
+            self.play("counter" if info["counter"] else "crit" if info["on_beat"] else
+                      "kick_hit" if detail in ("kick", "sweep", "air", "special") else "punch", 0.8)
+            self.effects.burst(spot, settings.GOLD if big else fighter.stats["colour"], n=16 if big else 9,
+                               speed=320 if big else 200)
+            self.effects.popup(str(info["damage"]), (target.x, target.y - 140), settings.WHITE, 30, 0.5)
+            if info["counter"]:
+                self.effects.popup("COUNTER!", (target.x, target.y - 175), settings.GOLD, 44, 0.8)
+            if detail == "throw":
+                self.effects.popup("THROW!", (target.x, target.y - 175), settings.NEON_PINK, 40, 0.8)
+            self.effects.kick(3 + info["damage"] * 0.6)
+        elif kind == "block":
+            self.play("whiff", 0.6)
+            att = info["attacker"]
+            self.effects.burst(((att.x + fighter.x) / 2, fighter.y - 80), settings.GREY, n=6, speed=140)
+        elif kind == "tech":
+            self.play("reflect")
+            self.effects.popup("TECH!", head, settings.NEON_CYAN, 40, 0.8)
+        elif kind == "wave":
+            self.play("slam")
+            self.effects.kick(10)
+        elif kind == "jump":
+            self.play("jump", 0.4)
+        elif kind == "move" and detail == "special":
+            self.play("special")
+            self.effects.burst((fighter.x, fighter.y - 70), fighter.stats["colour"], n=24, speed=300)
+            self.effects.popup(fighter.stats["special"] + "!", (fighter.x, fighter.y - 190), fighter.stats["colour"], 34, 0.9)
+        elif kind == "match_over":
+            self.play("select")
+
+    # ---------- flow ----------
+    def set_state(self, s):
+        self.state = s
+        self.state_time = time.perf_counter()
+
+    def ladder_rival(self):
+        others = [n for n in settings.FIGHTER_ORDER if n != self.picks[0]]
+        idx, level = LADDER[self.rung]
+        return (self.picks[0] if idx is None else others[idx]), level, idx is None
+
+    def start_match(self):
+        human = KeyboardController("solo" if self.mode == "arcade" else "p1")
+        if self.mode == "arcade":
+            rival, level, shadow = self.ladder_rival()
+            fighters = [Fighter(self.picks[0], 0), Fighter(rival, 1, shadow=shadow)]
+            self.controllers = [human, AIController(level=level)]
+        else:
+            fighters = [Fighter(self.picks[0], 0), Fighter(self.picks[1], 1)]
+            self.controllers = [human, KeyboardController("p2")]
+        self.effects = Effects()
         self.layers.start()
         self.clock.start()
+        self.match = Match(fighters, self.controllers, self.clock, host=self, mode=self.mode)
+        self.acc = 0.0
+        self.paused = False
+        self.set_state("FIGHT")
 
-    def finish(self, won):
-        if self.state != "PLAY":
-            return
-        self.won = won
+    def end_match(self):
+        m = self.match
         self.layers.stop()
-        self.clock.stop()
-        if self.power.score > self.best:
-            self.best = self.power.score
-            self.new_best = True
-            save_highscore(self.best)
-        self.set_state("RESULTS")
+        ai = next((c for c in self.controllers if isinstance(c, AIController)), None)
+        if ai:
+            ai.strategist.save()
+            self.save_log(ai)
+        won = m.winner == 0
+        self.result = dict(won=won, winner=m.fighters[m.winner], stats=m.stats, ai=ai)
+        self.set_state("RESULT")
 
-    def to_menu(self):
-        self.layers.stop()
-        self.clock.stop()
-        self.set_state("MENU")
-
-    # ---------- the fight ----------
-    def update_chain(self, attack, tier, at):
-        """Punch, punch, kick on three beats in a row = FINISHER. Returns True when it fires."""
-        if tier == "MISS":
-            self.chain = []
-            return False
-        beat = round(self.clock.song_time(at) / self.clock.spb)
-        if self.chain and self.chain[-1][0] != beat - 1:
-            self.chain = []
-        self.chain.append((beat, attack))
-        moves = tuple(a for _, a in self.chain[-3:])
-        if moves == settings.CHAIN:
-            self.chain = []
-            return True
-        if moves != settings.CHAIN[:len(moves)]:      # wrong order: keep only this hit if it starts a chain
-            self.chain = [(beat, attack)] if attack == settings.CHAIN[0] else []
-        return False
-
-    def attack(self, kind, at):
-        f = self.fighter
-        if f.dash_time > 0 or not f.start_attack(kind, at):
+    def save_log(self, ai):
+        if not ai.log:
             return
-        tier, error = self.clock.judge(at)
-        started_flex = self.power.register_attack(tier, error)
-        if tier == "MISS":
-            self.kill_streak = 0
-        finisher = self.update_chain(kind, tier, at)
-        crit = tier == "PERFECT" or self.power.flex
-        move = settings.ATTACKS[kind]
-        box = f.hitbox(kind)
-        hit_any = False
+        os.makedirs(os.path.join(HERE, settings.LOG_DIR), exist_ok=True)
+        name = time.strftime("match_%Y%m%d_%H%M%S.csv")
+        with open(os.path.join(HERE, settings.LOG_DIR, name), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(ai.log[0].keys()))
+            w.writeheader()
+            w.writerows(ai.log)
 
-        for b in self.enemy_bullets:                    # punch a shot back on the beat
-            if not b.reflected and tier != "MISS" and box.inflate(24, 24).collidepoint(b.pos):
-                b.reflect(f.facing)
-                hit_any = True
-                self.play("reflect")
-                self.popup("RETURN!", b.pos, settings.GOLD, 30)
+    def after_result(self):
+        r = self.result
+        if self.mode == "arcade" and r["won"] and self.rung < len(LADDER) - 1:
+            self.rung += 1
+            self.set_state("LADDER")
+        elif self.mode == "arcade" and r["won"]:
+            self.set_state("CHAMPION")
+        else:
+            self.rung = 0
+            self.set_state("MENU")
 
-        for g in list(self.glitches):
-            if g.dead or g.spawning > 0 or not g.actor.colliderect(box):
-                continue
-            hit_any = True
-            damage, label, stop = f.stats["power"], None, 0.0
-            if g.windup and tier == "PERFECT":
-                damage *= settings.COUNTER_MULT
-                g.cancel_swing()
-                g.stun_beats = settings.COUNTER_STUN_BEATS
-                label, stop = ("COUNTER!", settings.GOLD, 48), settings.HITSTOP_BIG
-                self.power.counters += 1
-                self.power.add_points(100)
-                self.play("counter")
-            elif crit:
-                damage *= settings.CRIT_MULT
-                label, stop = ("CRIT", settings.GOLD, 28), settings.HITSTOP
-                self.play("crit")
-            else:
-                self.play(move["sound"])
-            if finisher:
-                damage += settings.FINISHER_DAMAGE
-                stop = settings.HITSTOP_BIG
-            boost = (1.5 if crit else 1.0) * (1.8 if finisher else 1.0)
-            lift = move["lift"] * (1.4 if crit else 1.0) * (2.6 if finisher else 1.0)
-            g.knockback(f.facing, move["knock"] * boost, lift)
-            self.hitstop = max(self.hitstop, stop)
-            self.effects.kick(6 if crit else 3)
-            self.damage(g, damage, label)
-
-        if finisher:
-            self.power.finishers += 1
-            self.play("crit")
-            self.effects.kick(12)
-            self.popup("FINISHER!", (f.actor.x, f.actor.top - 50), settings.NEON_PINK, 56, 0.9)
-        if not hit_any:
-            self.play("whiff")
-        if tier == "PERFECT":
-            self.play("perfect")
-        elif tier == "MISS":
-            self.play("miss")
-        self.popup(tier, (f.actor.x, f.actor.top - 6), settings.JUDGE_COLOURS[tier], 24, 0.4)
-        if started_flex:
-            self.start_flex()
-
-    def special(self, at):
-        f = self.fighter
-        if f.dash_time > 0:
+    def choose_menu(self, i):
+        item = MENU_ITEMS[i]
+        if item == "HOW TO PLAY":
+            self.set_state("HOWTO")
             return
-        if not self.power.special_ready:
-            self.popup("land PERFECT hits to charge", (f.actor.x, f.actor.top - 10), settings.GREY, 22, 0.6)
+        self.mode = "arcade" if item == "ARCADE" else "versus"
+        self.picking = 0
+        self.rung = 0
+        self.set_state("SELECT")
+
+    def confirm_pick(self):
+        self.play("select", 0.6)
+        if self.mode == "versus" and self.picking == 0:
+            self.picking = 1
             return
-        self.power.special = 0.0
-        tier, _ = self.clock.judge(at)
-        mult = 1.5 if tier == "PERFECT" else 1.0
-        f.start_special()
-        self.play("special")
-        self.hitstop = settings.HITSTOP_BIG
-        self.effects.kick(12)
-        self.effects.burst(f.actor.center, f.stats["colour"], n=40, speed=420)
-        self.popup(f.stats["special"] + "!", (WIDTH / 2, 150), f.stats["colour"], 60, 1.0)
-
-        if f.name == "nova":                    # launch everyone close
-            for g in list(self.glitches):
-                if not g.dead and abs(g.x - f.actor.x) < 160 and abs(g.bottom - f.actor.bottom) < 170:
-                    g.knockback(1 if g.x > f.actor.x else -1, 150, -950)
-                    self.damage(g, int(5 * mult), None)
-        elif f.name == "krush":                 # shockwaves both ways
-            self.play("slam")
-            for d in (-1, 1):
-                self.shockwaves.append(Shockwave(f.actor.x + d * 30, d, "player", speed=720))
-            for g in list(self.glitches):
-                if not g.dead and abs(g.x - f.actor.x) < 100:
-                    self.damage(g, int(4 * mult), None)
-        else:                                   # Blitz: the dash hits whatever it passes
-            self.dash_hits = set()
-            self.dash_mult = mult
-
-    def start_flex(self):
-        f = self.fighter
-        if f.hearts < f.max_hearts:
-            f.hearts += 1
-            self.popup("+1 HEART", (f.actor.x, f.actor.top - 30), settings.NEON_PINK, 32, 1.0)
-        self.play("flex")
-        self.effects.kick(12)
-        self.effects.burst(self.fighter.actor.center, settings.GOLD, n=40, speed=420)
-        self.popup("FLEX MODE!", (WIDTH / 2, HEIGHT / 2 - 40), settings.GOLD, 80, 1.2)
-
-    def damage(self, g, amount, label):
-        if g.dead:
-            return
-        self.power.add_hit()
-        self.effects.burst(g.actor.center, g.colour, n=6, speed=180)
-        self.popup(str(amount), (g.x + random.randint(-12, 12), g.actor.top - 4), settings.WHITE, 26, 0.5)
-        if label:
-            self.popup(label[0], (g.x, g.actor.top - 34), label[1], label[2], 0.7)
-        if g.hit(amount):
-            self.kill(g)
-
-    def kill(self, g):
-        if g.dead:
-            return
-        g.dead = True
-        if g is self.boss:
-            self.boss_defeated = True
-            self.power.add_points(settings.POINTS_BOSS)
-            self.play("counter")
-            self.play("boss_roar")
-            self.effects.kick(22)
-            self.hitstop = 0.35
-            for _ in range(4):
-                self.effects.burst(g.actor.center, random.choice((settings.GOLD, settings.NEON_PINK, settings.NEON_CYAN)),
-                                   n=30, speed=520)
-            self.popup("BASS BOSS DOWN!", (WIDTH / 2, 200), settings.GOLD, 72, 2.0)
-            return
-        self.power.add_kill()
-        self.play("kill")
-        self.effects.kick(5)
-        self.effects.burst(g.actor.center, g.colour, n=24, speed=340)
-        # the city sings back: each kill in a chain plays the next note, landing on the beat grid
-        self.notes.append((self.clock.next_grid(2), self.kill_streak % 8))
-        self.kill_streak += 1
-        g.on_death(self)
-
-    def hurt(self, source=None):
-        if self.state != "PLAY" or not self.fighter.hurt():
-            return
-        self.power.got_hurt()
-        self.kill_streak = 0
-        self.chain = []
-        self.play("hurt")
-        self.effects.kick(12)
-        self.effects.burst(self.fighter.actor.center, settings.NEON_PINK, n=20)
-        if self.fighter.dead:
-            self.finish(won=False)
-
-    def spawn_boss(self):
-        if self.boss is not None:
-            return
-        x = 760 if self.fighter.actor.x < WIDTH / 2 else 200
-        self.boss = BassBoss(x)
-        self.glitches.append(self.boss)
-        self.play("boss_roar")
-        self.effects.kick(16)
-
-    def jump(self):
-        if self.fighter.jump():
-            self.play("jump")
-
-    def nudge_offset(self, seconds):
-        self.clock.offset = round(self.clock.offset + seconds, 3)
-
-    def demo_key(self, key):
-        """Presentation shortcuts (settings.DEMO_KEYS): show every feature in a short demo."""
-        spawn = {keys.K_1: "blip", keys.K_2: "bouncer", keys.K_3: "shooter", keys.K_4: "splitter"}  # noqa: F821
-        if key in spawn:
-            self.spawner.spawn(spawn[key], self)
-        elif key == keys.K_5:  # noqa: F821  +10 combo: hear the next music layer come back
-            self.power.combo += 10
-            self.power.max_combo = max(self.power.max_combo, self.power.combo)
-        elif key == keys.K_6:  # noqa: F821  FLEX MODE now
-            self.power.combo = max(self.power.combo, settings.FLEX_AT)
-            self.power.flex_beats = settings.FLEX_BEATS
-            self.start_flex()
-        elif key == keys.K_7:  # noqa: F821  special ready
-            self.power.special = 1.0
-        elif key == keys.K_8:  # noqa: F821  bring in the Bass Boss
-            self.spawn_boss()
-        elif key == keys.K_0:  # noqa: F821  end the song now (win)
-            self.finish(won=True)
+        if self.mode == "arcade":
+            self.set_state("LADDER")
+        else:
+            self.start_match()
 
     # ---------- per frame ----------
     def update(self, dt):
-        if self.state != "PLAY":
-            return
-        for beat in self.clock.new_beats():
-            self.pulse = 1.0
-            self.power.on_beat()
-            self.spawner.on_beat(beat, self)
-            for g in list(self.glitches):
-                if not g.dead:
-                    g.on_beat(beat, self)
-        if self.state != "PLAY":
-            return
-
-        self.update_layers(dt)
         self.effects.update(dt)
-        t = self.clock.song_time()
-        while self.notes and self.notes[0][0] <= t:
-            self.play(f"note_{self.notes.pop(0)[1]}")
-        self.pulse = max(0.0, self.pulse - dt * 4)
-        self.banner_time = max(0.0, self.banner_time - dt)
-        if t > settings.SONG_LENGTH + 0.5:
-            self.finish(won=True)
+        text, t, kind = self.announcement
+        self.announcement = (text, max(0.0, t - dt), kind)
+        if self.state != "FIGHT" or self.paused:
             return
-
-        if self.hitstop > 0:                    # the crunch: everything freezes for a moment
-            self.hitstop -= dt
-            return
-        self.update_fight(dt)
-
-    def update_fight(self, dt):
-        f = self.fighter
-        f.update(dt, keyboard, self.platforms)  # noqa: F821
-        for g in self.glitches:
-            g.update(dt)
-
-        if f.dash_time > 0:                     # Blitz's lightning dash
-            for g in list(self.glitches):
-                if not g.dead and g not in self.dash_hits and g.actor.colliderect(f.body.inflate(40, 0)):
-                    self.dash_hits.add(g)
-                    g.knockback(f.facing, 300, -500)
-                    self.damage(g, int(4 * self.dash_mult), None)
-
-        for g in self.glitches:                 # things that hurt you
-            if g.swing_done:
-                g.swing_done = False
-                if g.windup and not g.dead and g.stun_beats == 0:
-                    g.windup = False
-                    g.strike(self)
-            if g.dead or g.harmless:
+        m = self.match
+        self.acc += dt
+        steps = 0
+        while self.acc >= settings.TICK and steps < 4:
+            self.acc -= settings.TICK
+            steps += 1
+            if m.phase == "ko" and m.phase_timer > 120 and m.ticks % 2:     # K.O. slow motion
+                m.ticks += 1
                 continue
-            if isinstance(g, Bouncer) and g.landed_now and g.leaping and abs(g.x - f.actor.x) < 45 \
-                    and f.actor.bottom > settings.GROUND_Y - 40:
-                self.hurt(g)
-            if g is self.boss and g.charging > 0 and g.actor.colliderect(f.body):
-                self.hurt(g)
-
-        for b in self.enemy_bullets:
-            b.update(dt)
-            if b.reflected:
-                for g in self.glitches:
-                    if not g.dead and g.actor.collidepoint(b.pos):
-                        b.dead = True
-                        self.damage(g, 3, ("RETURNED!", settings.GOLD, 26))
-                        break
-            elif f.body.collidepoint(b.pos):
-                b.dead = True
-                self.hurt()
-
-        for w in self.shockwaves:
-            w.update(dt)
-            if w.owner == "boss":
-                if f.actor.bottom >= settings.GROUND_Y - 4 and w.rect.colliderect(f.body):
-                    self.hurt()
-            else:
-                for g in list(self.glitches):
-                    if not g.dead and g not in w.already_hit and g.actor.colliderect(w.rect):
-                        w.already_hit.add(g)
-                        g.knockback(w.direction, 200, -600)
-                        self.damage(g, 4, None)
-
-        self.enemy_bullets = [b for b in self.enemy_bullets if not b.dead]
-        self.shockwaves = [w for w in self.shockwaves if not w.dead]
-        self.glitches = [g for g in self.glitches if not g.dead]
-        if self.boss is not None and self.boss.dead and self.boss in self.glitches:
-            self.glitches.remove(self.boss)
-
-    def update_layers(self, dt):
-        self.layers.set_combo(self.power.combo, self.power.flex)
-        for name in self.layers.names:
-            now_on = self.layers.is_on(name)
-            if now_on != self.layers_on[name]:
-                self.layers_on[name] = now_on
-                text, colour = (f"{name} IS BACK!", settings.NEON_CYAN) if now_on else (f"{name} LOST", settings.GREY)
-                self.popup(text, (WIDTH / 2, 120), colour, 44, 1.2)
+            m.step()
+        if m.clock.phase() < 0.12:
+            self.pulse = 1.0
+        self.pulse = max(0.0, self.pulse - dt * 4)
+        humans = [i for i in range(2) if m.controllers[i].human]
+        self.layers.set_combo(max(m.streak[i] for i in humans))
         self.layers.update(dt)
+        if m.phase == "over":
+            m.over_time = getattr(m, "over_time", 0.0) + dt
+            if m.over_time > 2.5:
+                self.end_match()
 
 
 game = Game()
@@ -472,301 +252,408 @@ game = Game()
 
 # ===================== Pygame Zero hooks =====================
 def update(dt):
-    game.update(min(dt, 1 / 20))      # a slow frame never teleports anything
-
-
-def on_mouse_move(pos):
-    if game.state == "SELECT":
-        game.hover = next((i for i in range(3) if card_rect(i).collidepoint(pos)), None)
-        if game.hover is not None:
-            game.choice = settings.FIGHTER_ORDER[game.hover]
-
-
-def on_mouse_down(pos, button):
-    at = time.perf_counter()
-    if game.state == "MENU":
-        game.to_select()
-    elif game.state == "SELECT":
-        for i in range(3):
-            if card_rect(i).collidepoint(pos):
-                game.choice = settings.FIGHTER_ORDER[i]
-                game.start()
-    elif game.state == "PLAY":
-        if button == mouse.LEFT:  # noqa: F821
-            game.attack("punch", at)
-        elif button == mouse.RIGHT:  # noqa: F821
-            game.attack("kick", at)
-    elif game.state == "RESULTS" and at - game.state_time > 1.0:
-        game.to_select()
+    game.update(min(dt, 1 / 15))
 
 
 def on_key_down(key):
-    at = time.perf_counter()   # stamp the press before doing anything else
-    if game.state == "MENU":
-        if key in (keys.SPACE, keys.RETURN):  # noqa: F821
-            game.to_select()
-    elif game.state == "SELECT":
-        order = settings.FIGHTER_ORDER
-        i = order.index(game.choice)
-        if key in (keys.LEFT, keys.A):  # noqa: F821
-            game.choice = order[(i - 1) % 3]
-            game.play("whiff")
-        elif key in (keys.RIGHT, keys.D):  # noqa: F821
-            game.choice = order[(i + 1) % 3]
-            game.play("whiff")
-        elif key in (keys.SPACE, keys.RETURN):  # noqa: F821
-            game.start()
-        elif key == keys.ESCAPE:  # noqa: F821
-            game.to_menu()
-    elif game.state == "PLAY":
-        if key in (keys.SPACE, keys.UP, keys.W):  # noqa: F821
-            game.jump()
-        elif key == keys.J:  # noqa: F821
-            game.attack("punch", at)
-        elif key == keys.K:  # noqa: F821
-            game.attack("kick", at)
-        elif key == keys.L:  # noqa: F821
-            game.special(at)
+    at = time.perf_counter()
+    g = game
+    s = g.state
+    if s == "FIGHT":
+        if key == keys.ESCAPE:  # noqa: F821
+            g.paused = not g.paused
+            return
+        if g.paused:
+            if key == keys.Q:  # noqa: F821
+                g.layers.stop()
+                g.set_state("MENU")
+            return
+        if key == keys.TAB:  # noqa: F821
+            g.show_ai = not g.show_ai
+        elif key == keys.F2:  # noqa: F821
+            g.show_boxes = not g.show_boxes
         elif key == keys.LEFTBRACKET:  # noqa: F821
-            game.nudge_offset(-0.01)
+            g.clock.offset = round(g.clock.offset - 0.01, 3)
         elif key == keys.RIGHTBRACKET:  # noqa: F821
-            game.nudge_offset(+0.01)
+            g.clock.offset = round(g.clock.offset + 0.01, 3)
+        for c in g.controllers:
+            if c.human and c.key_down(key, at):
+                break
+        return
+    if s == "MENU":
+        if key in (keys.W, keys.UP):  # noqa: F821
+            g.menu_index = (g.menu_index - 1) % len(MENU_ITEMS)
+        elif key in (keys.S, keys.DOWN):  # noqa: F821
+            g.menu_index = (g.menu_index + 1) % len(MENU_ITEMS)
+        elif key in (keys.RETURN, keys.SPACE, keys.J):  # noqa: F821
+            g.choose_menu(g.menu_index)
+    elif s == "HOWTO":
+        g.set_state("MENU")
+    elif s == "SELECT":
+        order = settings.FIGHTER_ORDER
+        p = g.picking
+        i = order.index(g.picks[p])
+        left = (keys.A,) if p == 0 and g.mode == "versus" else (keys.LEFT,) if p == 1 else (keys.A, keys.LEFT)  # noqa: F821
+        right = (keys.D,) if p == 0 and g.mode == "versus" else (keys.RIGHT,) if p == 1 else (keys.D, keys.RIGHT)  # noqa: F821
+        ok = (keys.J, keys.RETURN, keys.SPACE) if p == 0 else (keys.COMMA, keys.RETURN)  # noqa: F821
+        if key in left:
+            g.picks[p] = order[(i - 1) % 3]
+            g.play("whiff", 0.5)
+        elif key in right:
+            g.picks[p] = order[(i + 1) % 3]
+            g.play("whiff", 0.5)
+        elif key in ok:
+            g.confirm_pick()
         elif key == keys.ESCAPE:  # noqa: F821
-            game.to_menu()
-        elif settings.DEMO_KEYS:
-            game.demo_key(key)
-    elif game.state == "RESULTS" and at - game.state_time > 1.0:
-        if key in (keys.SPACE, keys.RETURN):  # noqa: F821
-            game.to_select()
+            g.set_state("MENU")
+    elif s == "LADDER" and time.perf_counter() - g.state_time > 0.6:
+        g.start_match()
+    elif s == "RESULT" and time.perf_counter() - g.state_time > 1.0:
+        g.after_result()
+    elif s == "CHAMPION" and time.perf_counter() - g.state_time > 1.5:
+        g.rung = 0
+        g.set_state("MENU")
+
+
+def on_key_up(key):
+    if game.state == "FIGHT":
+        for c in game.controllers:
+            if c.human:
+                c.key_up(key)
+
+
+def on_mouse_move(pos):
+    g = game
+    if g.state == "MENU":
+        for i in range(len(MENU_ITEMS)):
+            if menu_rect(i).collidepoint(pos):
+                g.menu_index = i
+    elif g.state == "SELECT":
+        for i in range(3):
+            if card_rect(i).collidepoint(pos):
+                g.picks[g.picking] = settings.FIGHTER_ORDER[i]
+
+
+def on_mouse_down(pos, button):
+    g = game
+    if g.state == "MENU":
+        for i in range(len(MENU_ITEMS)):
+            if menu_rect(i).collidepoint(pos):
+                g.choose_menu(i)
+    elif g.state == "SELECT":
+        for i in range(3):
+            if card_rect(i).collidepoint(pos):
+                g.picks[g.picking] = settings.FIGHTER_ORDER[i]
+                g.confirm_pick()
+    elif g.state in ("HOWTO", "LADDER", "RESULT", "CHAMPION"):
+        on_key_down(keys.RETURN)  # noqa: F821
 
 
 # ===================== drawing =====================
-def lerp_colour(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def layers_lit():
-    return sum(1 for on in game.layers_on.values() if on) if game.state == "PLAY" else 3
-
-
-def draw():
-    peak = settings.BG_FLEX if game.power.flex and game.state == "PLAY" else settings.BG_PULSE
-    screen.fill(lerp_colour(settings.BG_DARK, peak, game.pulse))  # noqa: F821
-    game.city.draw(screen, layers_lit())  # noqa: F821
-    draw_floor()
-    {"MENU": draw_menu, "SELECT": draw_select, "PLAY": draw_play, "RESULTS": draw_results}[game.state]()
-    game.effects.apply_shake(screen)  # noqa: F821
-
-
-def draw_floor():
-    screen.draw.filled_rect(Rect(0, settings.GROUND_Y, WIDTH, HEIGHT - settings.GROUND_Y), settings.FLOOR)  # noqa: F821
-    screen.draw.line((0, settings.GROUND_Y), (WIDTH, settings.GROUND_Y), settings.NEON_PINK)  # noqa: F821
-    for p in game.platforms:
-        p.draw()
-
-
-def draw_heart(x, y, size, colour):
-    surf = screen.surface  # noqa: F821
-    r = size // 4
-    pygame.draw.circle(surf, colour, (x - r, y), r + 1)
-    pygame.draw.circle(surf, colour, (x + r, y), r + 1)
-    pygame.draw.polygon(surf, colour, [(x - 2 * r - 1, y + 1), (x + 2 * r + 1, y + 1), (x, y + 2 * r + 4)])
-
-
 def shade(rect, alpha=190):
-    """Dark see-through box so text stays readable over the city."""
     layer = pygame.Surface(rect.size, pygame.SRCALPHA)
     layer.fill((8, 4, 20, alpha))
     screen.surface.blit(layer, rect.topleft)  # noqa: F821
 
 
-def panel(text, center, colour, size):
-    screen.draw.text(text, center=center, fontsize=size, color=colour, owidth=1, ocolor=(0, 0, 0))  # noqa: F821
+def txt(text, pos, size, colour, anchor="center", outline=True):
+    kw = {anchor: pos, "fontsize": size, "color": colour}
+    if outline:
+        kw.update(owidth=1, ocolor=(0, 0, 0))
+    screen.draw.text(text, **kw)  # noqa: F821
 
 
-def sprite(name, center, scale=1):
-    img = getattr(images, name)  # noqa: F821  (Pygame Zero built-in)
+def sprite(name, midbottom, scale=1.0):
+    img = getattr(images, name)  # noqa: F821
     if scale != 1:
-        img = pygame.transform.scale(img, (int(img.get_width() * scale), int(img.get_height() * scale)))
-    screen.blit(img, img.get_rect(center=center).topleft)  # noqa: F821
+        img = pygame.transform.smoothscale(img, (int(img.get_width() * scale), int(img.get_height() * scale)))
+    screen.blit(img, img.get_rect(midbottom=midbottom).topleft)  # noqa: F821
+
+
+def lerp(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def draw():
+    screen.fill(lerp(settings.BG_DARK, settings.BG_PULSE, game.pulse))  # noqa: F821
+    lit = 3
+    if game.state == "FIGHT":
+        lit = sum(1 for n in game.layers.names if game.layers.is_on(n))
+    game.city.draw(screen, lit)  # noqa: F821
+    screen.draw.filled_rect(Rect(0, settings.GROUND_Y, WIDTH, HEIGHT - settings.GROUND_Y), settings.FLOOR)  # noqa: F821
+    screen.draw.line((0, settings.GROUND_Y), (WIDTH, settings.GROUND_Y), settings.NEON_PINK)  # noqa: F821
+    {"MENU": draw_menu, "HOWTO": draw_howto, "SELECT": draw_select, "LADDER": draw_ladder,
+     "FIGHT": draw_fight, "RESULT": draw_result, "CHAMPION": draw_champion}[game.state]()
+    game.effects.apply_shake(screen)  # noqa: F821
 
 
 def draw_menu():
-    d = screen.draw  # noqa: F821
-    shade(Rect(60, 40, WIDTH - 120, 440))
-    sprite("krush_idle0_r", (118, 390), 1.3)
-    sprite("blitz_punch_l", (842, 390), 1.3)
-    panel("OFFBEAT", (WIDTH / 2, 115), settings.NEON_PINK, 120)
-    panel("Neon City lost the beat. Fight on it to bring the music back.", (WIDTH / 2, 190), settings.WHITE, 28)
-    if int(time.perf_counter() * 2) % 2 == 0:
-        panel("> PRESS SPACE OR CLICK <", (WIDTH / 2, 255), settings.GOLD, 42)
-    rows = (
-        "J / left click: PUNCH      K / right click: KICK      L: SPECIAL",
-        "A/D move · SPACE jump · S drop through platforms",
-        "PERFECT = CRIT · hit their swing = COUNTER · J J K in a row = FINISHER",
-        "combo 10: BASS returns · 25: LEAD returns · 50: FLEX MODE",
-    )
-    for i, row in enumerate(rows):
-        d.text(row, center=(WIDTH / 2, 312 + i * 30), fontsize=23, color=settings.WHITE, owidth=0.6, ocolor=(0, 0, 0))
-    panel(f"BEST {game.best:06d}", (WIDTH / 2, 505), settings.NEON_CYAN, 28)
+    t = time.perf_counter()
+    for i, (name, x, d) in enumerate((("nova", 120, "r"), ("krush", WIDTH - 120, "l"))):
+        pose = ("idle0", "punch", "kick", "flex")[int(t * 1.6 + i * 1.3) % 4]
+        sprite(f"{name}_{pose}_{d}", (x, settings.GROUND_Y + 2), 1.3)
+    shade(Rect(190, 40, WIDTH - 380, 200), 170)
+    txt("OFFBEAT", (WIDTH / 2, 98), 120, settings.NEON_PINK)
+    txt("R I V A L", (WIDTH / 2, 162), 46, settings.NEON_CYAN)
+    txt("She learns how you fight.", (WIDTH / 2, 212), 30, settings.WHITE)
+    for i, item in enumerate(MENU_ITEMS):
+        r = menu_rect(i)
+        on = i == game.menu_index
+        shade(r, 230 if on else 150)
+        screen.draw.rect(r, settings.GOLD if on else (80, 60, 120))  # noqa: F821
+        txt(item, r.center, 36, settings.GOLD if on else settings.WHITE)
+    txt("W/S or mouse to choose · ENTER or click", (WIDTH / 2, 520), 22, settings.GREY, outline=False)
+
+
+def draw_howto():
+    shade(Rect(40, 20, WIDTH - 80, 500), 225)
+    txt("HOW TO FIGHT", (WIDTH / 2, 55), 54, settings.NEON_PINK)
+    rows = [
+        ("MOVE", "A / D  (hold AWAY from her to BLOCK)"), ("JUMP · CROUCH", "W  ·  S  (hold S + away = low block)"),
+        ("PUNCH · KICK", "J  ·  K      crouching: low punch · sweep"), ("THROW", "L up close (beats blocking; press L when grabbed to TECH)"),
+        ("SPECIAL", "I with half a meter"), ("ON THE BEAT", "attacks started on the beat hit 30% harder and recover faster"),
+        ("CHAINS", "jab > jab > kick > special, when the hit connects"),
+        ("BLOCKING", "lows must be crouch-blocked, jump attacks must be stand-blocked"),
+        ("THE RIVAL", "reads your style every second and changes strategy; she remembers you"),
+        ("ALSO", "TAB: show/hide her read   F2: hitboxes   [ ]: audio offset   ESC: pause"),
+    ]
+    for i, (a, b) in enumerate(rows):
+        y = 112 + i * 38
+        txt(a, (250, y), 28, settings.GOLD, "midright")
+        txt(b, (270, y), 25, settings.WHITE, "midleft", outline=False)
+    txt("VERSUS: player 2 uses ARROWS + , . / ;", (WIDTH / 2, 500), 24, settings.NEON_CYAN, outline=False)
 
 
 def stat_bar(label, value, x, y, colour):
-    d = screen.draw  # noqa: F821
-    d.text(label, midleft=(x, y), fontsize=20, color=settings.GREY)
-    d.rect(Rect(x + 70, y - 6, 150, 12), settings.GREY)
-    d.filled_rect(Rect(x + 72, y - 4, int(146 * value), 8), colour)
+    screen.draw.text(label, midleft=(x, y), fontsize=20, color=settings.GREY)  # noqa: F821
+    screen.draw.rect(Rect(x + 70, y - 6, 150, 12), settings.GREY)  # noqa: F821
+    screen.draw.filled_rect(Rect(x + 72, y - 4, int(146 * min(1, value)), 8), colour)  # noqa: F821
 
 
 def draw_select():
-    panel("CHOOSE YOUR FIGHTER", (WIDTH / 2, 50), settings.NEON_PINK, 60)
+    who = "PLAYER 2" if game.picking == 1 else "PLAYER 1" if game.mode == "versus" else ""
+    txt(f"{who} CHOOSE YOUR FIGHTER".strip(), (WIDTH / 2, 50), 56, settings.NEON_PINK)
     t = time.perf_counter()
     for i, name in enumerate(settings.FIGHTER_ORDER):
         st = settings.FIGHTERS[name]
         r = card_rect(i)
-        chosen = name == game.choice
-        shade(r, 220 if chosen else 170)
+        chosen = name == game.picks[game.picking]
+        shade(r, 220 if chosen else 160)
         screen.draw.rect(r, st["colour"] if chosen else (70, 50, 100))  # noqa: F821
         if chosen:
             screen.draw.rect(r.inflate(4, 4), st["colour"])  # noqa: F821
-            pose = ("idle0", "punch", "kick", "special")[int(t * 2.5) % 4]
-        else:
-            pose = "idle0" if int(t * 2) % 2 == 0 else "idle1"
-        sprite(f"{name}_{pose}_r", (r.centerx, r.y + 105), 1.45)
-        panel(st["title"], (r.centerx, r.y + 205), st["colour"], 44)
-        screen.draw.text(st["tagline"], center=(r.centerx, r.y + 232), fontsize=22, color=settings.WHITE)  # noqa: F821
-        stat_bar("SPEED", st["speed"] / 400, r.x + 20, r.y + 258, st["colour"])
-        stat_bar("POWER", st["power"] / 2, r.x + 20, r.y + 278, st["colour"])
-        stat_bar("HEARTS", st["hearts"] / 4, r.x + 20, r.y + 298, st["colour"])
-        screen.draw.text(f"L: {st['special']}", center=(r.centerx, r.y + 322), fontsize=20,  # noqa: F821
-                         color=settings.GOLD)
-    panel("A/D or mouse to choose · SPACE or click to fight", (WIDTH / 2, 470), settings.WHITE, 28)
+        pose = ("idle0", "punch", "kick", "special", "flex")[int(t * 2.2) % 5] if chosen else "idle0"
+        sprite(f"{name}_{pose}_r", (r.centerx, r.y + 178), 0.95)
+        txt(st["title"], (r.centerx, r.y + 200), 42, st["colour"])
+        screen.draw.text(st["tagline"], center=(r.centerx, r.y + 228), fontsize=21, color=settings.WHITE)  # noqa: F821
+        stat_bar("SPEED", st["walk"] / 270, r.x + 20, r.y + 252, st["colour"])
+        stat_bar("POWER", st["power"] / 1.25, r.x + 20, r.y + 272, st["colour"])
+        stat_bar("HEALTH", st["hp"] / 120, r.x + 20, r.y + 292, st["colour"])
+        screen.draw.text(f"I: {st['special']}", center=(r.centerx, r.y + 315), fontsize=20, color=settings.GOLD)  # noqa: F821
+    hint = "A/D or mouse · J / ENTER / click to pick" if game.picking == 0 else "ARROWS · , or ENTER to pick"
+    txt(hint, (WIDTH / 2, 470), 26, settings.WHITE)
 
 
-def draw_beat_ring():
-    """A ring that closes on the fighter and lands on every beat."""
-    phase = game.clock.phase()
-    radius = 48 + 70 * (1 - phase)
-    centre = game.fighter.body.center
-    colour = settings.GOLD if phase > 0.85 or phase < 0.1 else (90, 70, 140)
-    screen.draw.circle(centre, radius, colour)  # noqa: F821
-    screen.draw.circle(centre, radius + 1, colour)  # noqa: F821
+def memory_size():
+    try:
+        with open(os.path.join(HERE, settings.MEMORY_FILE)) as f:
+            data = json.load(f)
+        return sum(sum(v.values()) for v in data["n"].values())
+    except (OSError, KeyError, ValueError):
+        return 0
 
 
-def draw_beat_track():
-    """Notes slide in from both sides and meet in the middle on the beat."""
-    cx, y, gap = WIDTH / 2, settings.GROUND_Y + 38, 110
-    beats_now = game.clock.song_time() / game.clock.spb
-    screen.draw.circle((cx, y), 16, settings.WHITE)  # noqa: F821
-    first = int(beats_now)
-    for b in range(first, first + 5):
-        dist = (b - beats_now) * gap
-        if dist < -4:
-            continue
-        colour = settings.GOLD if b % 4 == 0 else settings.NEON_PINK
-        for x in (cx - dist, cx + dist):
-            screen.draw.filled_circle((x, y), 9, colour)  # noqa: F821
+def draw_ladder():
+    rival, level, shadow = game.ladder_rival()
+    st = settings.FIGHTERS[rival]
+    shade(Rect(40, 30, WIDTH - 80, 440), 215)
+    txt(f"ARCADE · FIGHT {game.rung + 1} OF {len(LADDER)}", (WIDTH / 2, 62), 34, settings.GREY)
+    t = time.perf_counter()
+    sprite(f"{game.picks[0]}_{('idle0', 'idle1')[int(t * 2) % 2]}_r", (200, 400), 1.25)
+    sprite(f"{'shadow_' if shadow else ''}{rival}_{('idle0', 'idle1')[int(t * 2) % 2]}_l", (760, 400), 1.25)
+    txt("VS", (WIDTH / 2, 230), 90, settings.GOLD)
+    name = ("SHADOW " if shadow else "") + st["title"]
+    txt(name, (WIDTH / 2, 310), 52, (200, 120, 255) if shadow else st["colour"])
+    txt(f"AI level: {settings.AI_LEVELS[level]['name']}", (WIDTH / 2, 352), 28, settings.WHITE)
+    mem = memory_size()
+    line = f"She remembers {mem} past reads of how players fight" if mem else "She has never seen you fight. Yet."
+    txt(line, (WIDTH / 2, 390), 24, settings.NEON_CYAN)
+    if int(t * 2) % 2 == 0:
+        txt("PRESS ANY KEY", (WIDTH / 2, 440), 32, settings.GOLD)
+
+
+def hp_bar(f, x, w, right=False):
+    d = screen.draw  # noqa: F821
+    frac = max(0, f.hp) / f.stats["hp"]
+    d.filled_rect(Rect(x, 18, w, 22), (40, 25, 60))
+    fill = int(w * frac)
+    colour = settings.GOLD if frac > 0.5 else (255, 150, 60) if frac > 0.25 else settings.RED
+    d.filled_rect(Rect(x + w - fill if right else x, 18, fill, 22), colour)
+    d.rect(Rect(x, 18, w, 22), settings.WHITE)
+    seg = int(w * 0.5 * f.meter / settings.SPECIAL_COST) if f.meter < settings.METER_MAX else w // 2
+    seg = min(seg, w // 2)
+    mx = x + w - w // 2 if right else x
+    d.filled_rect(Rect(mx, 46, w // 2, 8), (40, 25, 60))
+    ready = f.meter >= settings.SPECIAL_COST
+    d.filled_rect(Rect(mx + (w // 2 - seg if right else 0), 46, seg, 8), settings.NEON_CYAN if ready else (60, 140, 170))
+    if ready:
+        d.text("SPECIAL READY", **({"topright": (x + w, 56)} if right else {"topleft": (x, 56)}),
+               fontsize=18, color=settings.NEON_CYAN)
 
 
 def draw_hud():
+    m = game.match
+    a, b = m.fighters
     d = screen.draw  # noqa: F821
-    p, f = game.power, game.fighter
-    for i in range(f.max_hearts):
-        draw_heart(28 + i * 34, 22, 22, settings.NEON_PINK if i < f.hearts else (70, 50, 90))
-    d.text(f"SCORE {p.score:06d}", topleft=(16, 46), fontsize=30, color=settings.WHITE, owidth=0.8, ocolor=(0, 0, 0))
-    d.text(f.stats["title"], topleft=(16, 74), fontsize=22, color=f.stats["colour"])
+    hp_bar(a, 20, 380)
+    hp_bar(b, WIDTH - 400, 380, right=True)
+    txt(a.stats["title"], (22, 80), 30, a.stats["colour"], "midleft")
+    rival_name = ("SHADOW " if b.prefix else "") + b.stats["title"]
+    txt(rival_name, (WIDTH - 22, 80), 30, (200, 120, 255) if b.prefix else b.stats["colour"], "midright")
+    for side, f in enumerate(m.fighters):
+        for k in range(settings.ROUNDS_TO_WIN):
+            x = 120 + k * 22 if side == 0 else WIDTH - 120 - k * 22
+            on = m.wins[side] > k
+            d.filled_circle((x, 80), 7, settings.GOLD if on else (60, 45, 80))
+    box = Rect(WIDTH // 2 - 40, 10, 80, 54)
+    d.filled_rect(box, (20, 10, 40))
+    d.rect(box, settings.NEON_PINK)
+    txt(str(m.seconds_left), box.center, 46, settings.WHITE)
+    for side in range(2):
+        if m.combo_timer[side] and m.combo_shown[side] >= 2:
+            x = 60 if side == 0 else WIDTH - 60
+            txt(f"{m.combo_shown[side]} HITS", (x, 160), 40, settings.GOLD, "midleft" if side == 0 else "midright")
 
-    x = WIDTH / 2 - 135                        # music layers: "bring the beat back"
+    # music layers + on-beat streak (human player)
+    x = 16
     for name in game.layers.names:
-        on = game.layers_on[name]
-        box = Rect(int(x), 12, 84, 26)
-        d.filled_rect(box, settings.NEON_CYAN if on else (40, 30, 60))
-        d.text(name, center=box.center, fontsize=20, color=(10, 5, 25) if on else settings.GREY)
-        x += 92
+        on = game.layers.is_on(name)
+        r = Rect(x, HEIGHT - 34, 70, 22)
+        d.filled_rect(r, settings.NEON_CYAN if on else (40, 30, 60))
+        d.text(name, center=r.center, fontsize=18, color=(10, 5, 25) if on else settings.GREY)
+        x += 76
+    humans = [i for i in range(2) if m.controllers[i].human]
+    d.text(f"ON-BEAT STREAK {max(m.streak[i] for i in humans)}", midleft=(x + 6, HEIGHT - 23), fontsize=20,
+           color=settings.GOLD)
+    d.text(f"offset {game.clock.offset * 1000:+.0f}ms · TAB rival read · F2 hitboxes", midright=(WIDTH - 12, HEIGHT - 12),
+           fontsize=16, color=settings.GREY)
 
-    d.text(f"COMBO {p.combo}  x{p.multiplier}", topright=(WIDTH - 16, 10), fontsize=30,
-           color=settings.GOLD if p.flex else settings.WHITE, owidth=0.8, ocolor=(0, 0, 0))
-    bar = Rect(WIDTH - 196, 42, 180, 12)       # special move charge
-    ready = p.special_ready
-    colour = f.stats["colour"] if not ready or int(time.perf_counter() * 6) % 2 else settings.WHITE
-    d.rect(bar, colour)
-    d.filled_rect(Rect(bar.x + 2, bar.y + 2, int(176 * p.special), 8), colour)
-    d.text("L: READY!" if ready else "SPECIAL", topright=(bar.x - 8, 38), fontsize=20, color=colour)
-
-    # chain hint: J J K
-    done = len(game.chain)
-    for i, move in enumerate(settings.CHAIN):
-        box = Rect(WIDTH - 110 + i * 32, 62, 28, 24)
-        lit = i < done
-        d.filled_rect(box, settings.NEON_PINK if lit else (40, 30, 60))
-        d.text("J" if move == "punch" else "K", center=box.center, fontsize=22,
-               color=(10, 5, 25) if lit else settings.GREY)
-    d.text("FINISHER", topright=(WIDTH - 116, 66), fontsize=18, color=settings.GREY)
-
-    if game.boss is not None and not game.boss.dead:
-        b = game.boss
-        r = Rect(WIDTH / 2 - 200, 62, 400, 14)
-        d.text("BASS BOSS", midbottom=(WIDTH / 2, 60), fontsize=22, color=settings.NEON_PINK)
-        d.filled_rect(r, (40, 30, 60))
-        d.filled_rect(Rect(r.x, r.y, int(r.width * max(0, b.hp) / b.max_hp), r.height), settings.NEON_PINK)
-        d.rect(r, settings.WHITE)
-
-    if settings.DEMO_KEYS:
-        d.text("DEMO KEYS: 1-4 spawn · 5 +10 combo · 6 FLEX · 7 special · 8 boss · 0 end",
-               bottomleft=(10, HEIGHT - 6), fontsize=17, color=settings.GREY)
-    d.text(f"offset {game.clock.offset * 1000:+.0f} ms", bottomright=(WIDTH - 10, HEIGHT - 6),
-           fontsize=17, color=settings.GREY)
+    ai = m.controllers[1] if isinstance(m.controllers[1], AIController) else None
+    if ai and game.show_ai:
+        draw_ai_panel(ai)
 
 
-def draw_banner():
-    if game.banner_time <= 0:
-        return
-    title, sub = game.banner_text
-    k = min(1.0, game.banner_time)
-    screen.draw.text(title, center=(WIDTH / 2, 190), fontsize=64,  # noqa: F821
-                     color=lerp_colour(settings.BG_DARK, settings.NEON_PINK, k))
-    screen.draw.text(sub, center=(WIDTH / 2, 235), fontsize=28,  # noqa: F821
-                     color=lerp_colour(settings.BG_DARK, settings.WHITE, k))
+def draw_ai_panel(ai):
+    """The rival's mind, live: what she thinks you are, and what she is doing about it."""
+    r = Rect(WIDTH - 300, 100, 284, 196)
+    shade(r, 205)
+    screen.draw.rect(r, (200, 120, 255))  # noqa: F821
+    d = screen.draw  # noqa: F821
+    d.text("RIVAL'S READ ON YOU", midtop=(r.centerx, r.y + 6), fontsize=22, color=(200, 120, 255))
+    top = max(ai.probs, key=ai.probs.get)
+    for i, style in enumerate(settings.STYLES):
+        y = r.y + 34 + i * 18
+        p = ai.probs[style]
+        d.text(style, midleft=(r.x + 10, y), fontsize=17, color=settings.WHITE if style == top else settings.GREY)
+        d.filled_rect(Rect(r.x + 104, y - 5, 120, 10), (40, 30, 60))
+        d.filled_rect(Rect(r.x + 104, y - 5, int(120 * p), 10), settings.NEON_PINK if style == top else (120, 80, 160))
+        d.text(f"{p * 100:3.0f}%", midleft=(r.x + 230, y), fontsize=17, color=settings.WHITE)
+    d.text(f"STRATEGY: {ai.strategy}", midleft=(r.x + 10, r.y + 152), fontsize=22, color=settings.GOLD)
+    q = ai.strategist.q[ai.style]
+    best = max(q, key=q.get)
+    d.text(f"learned vs {ai.style}: {best} ({q[best]:+.2f})", midleft=(r.x + 10, r.y + 176), fontsize=17,
+           color=settings.NEON_CYAN)
 
 
-def draw_play():
+def draw_beat_track():
+    cx, y, gap = WIDTH / 2, settings.GROUND_Y + 36, 90
+    beats = game.clock.song_time() / game.clock.spb
+    screen.draw.circle((cx, y), 14, settings.WHITE)  # noqa: F821
+    first = int(beats)
+    for k in range(first, first + 4):
+        dist = (k - beats) * gap
+        if dist < -4:
+            continue
+        for x in (cx - dist, cx + dist):
+            screen.draw.filled_circle((x, y), 8, settings.GOLD if k % 4 == 0 else settings.NEON_PINK)  # noqa: F821
+
+
+def draw_fight():
+    m = game.match
     draw_beat_track()
-    draw_banner()
-    for w in game.shockwaves:
-        w.draw(screen)  # noqa: F821
-    for g in game.glitches:
-        g.draw(screen)  # noqa: F821
-    draw_beat_ring()
-    game.fighter.draw()
-    for b in game.enemy_bullets:
-        b.draw(screen)  # noqa: F821
+    for w in m.waves:
+        for i, h in enumerate((40, 28, 16)):
+            x = w["x"] - w["dir"] * i * 16
+            screen.draw.filled_rect(Rect(int(x - 6), settings.GROUND_Y - h, 12, h), settings.GOLD)  # noqa: F821
+    order = sorted(m.fighters, key=lambda f: f.state == "attack")
+    for f in order:
+        pygame.draw.ellipse(screen.surface, (34, 14, 58), (f.x - 40, settings.GROUND_Y - 5, 80, 12))  # noqa: F821
+        f.draw()
+    if game.show_boxes:
+        for f in m.fighters:
+            screen.draw.rect(f.hurtbox(), settings.NEON_CYAN)  # noqa: F821
+            hb = f.active_hitbox()
+            if hb:
+                screen.draw.rect(hb, settings.RED)  # noqa: F821
+            label = f"{f.state} {f.move_name} {f.move_frame if f.move else ''}"
+            screen.draw.text(label, midbottom=(f.x, f.y - 175), fontsize=18, color=settings.WHITE)  # noqa: F821
     game.effects.draw(screen)  # noqa: F821
     draw_hud()
+    text, t, kind = game.announcement
+    if t > 0:
+        size = 110 if kind != "round" else 80
+        colour = settings.GOLD if kind != "ko" else settings.RED
+        txt(text, (WIDTH / 2, 235), size, colour)
+    if m.phase == "over":
+        w = m.fighters[m.winner]
+        txt(f"{w.stats['title']} WINS", (WIDTH / 2, 235), 90, w.stats["colour"])
+    if game.paused:
+        shade(Rect(0, 0, WIDTH, HEIGHT), 170)
+        txt("PAUSED", (WIDTH / 2, 230), 90, settings.WHITE)
+        txt("ESC resume · Q quit to menu", (WIDTH / 2, 300), 30, settings.GREY)
 
 
-def draw_results():
-    p = game.power
-    shade(Rect(60, 24, WIDTH - 120, 420))
-    if game.boss_defeated:
-        title, colour = "BEAT RESTORED!", settings.GOLD
-    elif game.won:
-        title, colour = "SURVIVED! The Bass Boss got away...", settings.NEON_CYAN
-    else:
-        title, colour = "THE CITY WENT SILENT", settings.NEON_PINK
-    panel(title, (WIDTH / 2, 70), colour, 56 if len(title) < 24 else 44)
-    panel(f"SCORE {p.score:06d}" + ("   NEW BEST!" if game.new_best else f"   BEST {game.best:06d}"),
-          (WIDTH / 2, 135), settings.WHITE, 36)
-    panel(f"ACCURACY {p.accuracy * 100:.0f}%     MAX COMBO {p.max_combo}", (WIDTH / 2, 180), settings.WHITE, 30)
-    panel(f"COUNTERS {p.counters}     FINISHERS {p.finishers}", (WIDTH / 2, 220), settings.GOLD, 30)
-    c = p.counts
-    panel(f"PERFECT {c['PERFECT']}    GOOD {c['GOOD']}    MISS {c['MISS']}", (WIDTH / 2, 258), settings.NEON_CYAN, 26)
-    panel(f"TIMING RANK {p.rank}", (WIDTH / 2, 330), settings.GOLD, 72)
-    err = p.mean_error_ms
-    if abs(err) > 20:
-        screen.draw.text(f"You hit {abs(err):.0f} ms {'late' if err > 0 else 'early'} on average: "  # noqa: F821
-                         f"try offset {game.clock.offset * 1000 + err:+.0f} ms with [ ]",
-                         center=(WIDTH / 2, 405), fontsize=24, color=settings.WHITE, owidth=0.6, ocolor=(0, 0, 0))
-    panel("SPACE / CLICK: fight again", (WIDTH / 2, 505), settings.NEON_CYAN, 26)
+def draw_result():
+    r = game.result
+    m = game.match
+    shade(Rect(40, 20, WIDTH - 80, 500), 225)
+    title = "YOU WIN!" if r["won"] else "DEFEATED" if game.mode == "arcade" else f"{r['winner'].stats['title']} WINS!"
+    if game.mode == "versus":
+        title = f"PLAYER {m.winner + 1} WINS!"
+    txt(title, (WIDTH / 2, 62), 72, settings.GOLD if r["won"] else settings.NEON_PINK)
+    for side in range(2):
+        s = r["stats"][side]
+        f = m.fighters[side]
+        x = 250 if side == 0 else WIDTH - 250
+        txt(("SHADOW " if f.prefix else "") + f.stats["title"], (x, 120), 38, f.stats["colour"])
+        beat_pct = 100 * s["on_beat"] / s["attacks"] if s["attacks"] else 0
+        lines = [f"damage {s['damage']}", f"hits {s['hits']}   blocked {s['blocked']}",
+                 f"max combo {s['max_combo']}   counters {s['counters']}",
+                 f"throws {s['throws']}   specials {s['specials']}", f"on the beat {beat_pct:.0f}%"]
+        for i, line in enumerate(lines):
+            screen.draw.text(line, center=(x, 160 + i * 28), fontsize=26, color=settings.WHITE)  # noqa: F821
+    ai = r["ai"]
+    if ai and ai.log:
+        styles = [row["style"] for row in ai.log]
+        read = max(set(styles), key=styles.count)
+        q = ai.strategist.q[read]
+        best = max(q, key=q.get)
+        txt("WHAT SHE LEARNED ABOUT YOU", (WIDTH / 2, 330), 32, (200, 120, 255))
+        txt(f"You fight like a {read} player ({100 * styles.count(read) / len(styles):.0f}% of her reads)",
+            (WIDTH / 2, 368), 28, settings.WHITE)
+        txt(f"Her best answer so far: {best}  ·  she will remember this", (WIDTH / 2, 400), 26, settings.NEON_CYAN)
+    nxt = "next fight" if game.mode == "arcade" and r["won"] else "menu"
+    txt(f"ANY KEY: {nxt}", (WIDTH / 2, 480), 28, settings.GOLD)
+
+
+def draw_champion():
+    t = time.perf_counter()
+    shade(Rect(40, 30, WIDTH - 80, 440), 215)
+    sprite(f"{game.picks[0]}_flex_r", (WIDTH / 2, 420), 1.5)
+    txt("CHAMPION!", (WIDTH / 2, 90), 110, settings.GOLD)
+    txt("You beat your own shadow. The city has its beat back.", (WIDTH / 2, 160), 30, settings.WHITE)
+    if int(t * 2) % 2:
+        txt("ANY KEY", (WIDTH / 2, 450), 30, settings.NEON_CYAN)
 
 
 pgzrun.go()

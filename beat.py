@@ -24,6 +24,11 @@ class BeatClock:
     def stop(self):
         self._start = None
 
+    @staticmethod
+    def now():
+        """Real time, the same clock key presses are stamped with."""
+        return time.perf_counter()
+
     # ---------- time ----------
     def song_time(self, at=None):
         """Seconds into the song as heard, at real time `at` (default: now)."""
