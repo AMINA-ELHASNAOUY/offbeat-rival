@@ -42,6 +42,12 @@ Assets are generated, not downloaded. To rebuild them: `python tools/make_assets
 | `[` `]` | Shift the audio offset by 10 ms |
 | `ESC` | Back to menu |
 
+### Demo keys (for presentations)
+
+With `DEMO_KEYS = True` in `settings.py`: `1`–`4` spawn a Blip / Bouncer / Shooter / Splitter,
+`5` adds +10 combo (hear the next music layer come back), `6` starts FLEX MODE, `0` ends the song.
+A label on screen shows when they're on. Set it to `False` for normal play.
+
 **Tip:** the crosshair closes and turns gold on every beat, so you can keep your eyes on the enemies.
 With Bluetooth headphones, play once and use the offset the results screen suggests.
 
@@ -106,9 +112,14 @@ PERFECT if |error| <= 0.10 s, GOOD if <= 0.20 s, else MISS
 - [x] **Week 2 · Shooting**: mouse aim, bullets, PERFECT / GOOD / MISS, triple shot
 - [x] **Week 3 · Glitches**: 4 enemy types, collisions, hearts
 - [x] *(early)* combo, FLEX MODE, song-section spawns, music layers
-- [ ] **Week 4 · Power moves**: uppercut, ground slam, dash-punch
-- [ ] **Week 5 · Boss & menus**: Bass Boss at the drop, fighter select, hover buttons
+- [ ] **Week 4 · Power moves**: Nova's uppercut, Krush's ground slam, Blitz's dash-punch, triggered on the beat
+- [ ] **Week 5 · Boss & menus**: Bass Boss at the drop, fighter select with different stats, hover buttons
 - [ ] **Week 6 · Polish**: art, timing tests, bug fixes, final demo
+
+## Documents
+
+- [`docs/OFFBEAT-proposal.pptx`](docs/OFFBEAT-proposal.pptx): the original proposal
+- [`docs/research.md`](docs/research.md): related open-source games and what OFFBEAT takes from each
 
 ## References
 
