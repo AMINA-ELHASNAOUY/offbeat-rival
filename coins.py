@@ -39,9 +39,9 @@ class Coin:
     def draw(self, screen):
         if self.life < 1.5 and int(self.life * 10) % 2:
             return                                         # blink before vanishing
-        w = max(2, int(9 * abs(math.cos(self.spin))))
-        screen.draw.filled_circle((self.x, self.y), 9, (150, 100, 10))
-        r = (int(self.x - w), int(self.y - 9), 2 * w, 18)
+        w = max(3, int(13 * abs(math.cos(self.spin))))
+        screen.draw.filled_circle((self.x, self.y), 14, (150, 100, 10))
+        r = (int(self.x - w), int(self.y - 13), 2 * w, 26)
         pygame.draw.ellipse(screen.surface, settings.COIN, r)
 
 
@@ -62,11 +62,13 @@ class GoldenNote:
         pulse = 1 + 0.25 * max(0.0, 1 - beat_phase * 4)
         bob = math.sin(self.t * 4) * 6
         x, y = self.x, self.y + bob
-        screen.draw.filled_circle((x, y), int(22 * pulse), (90, 60, 10))
-        screen.draw.filled_circle((x, y), int(17 * pulse), settings.COIN)
-        screen.draw.line((x + 5, y + 6), (x + 5, y - 16), (60, 30, 0))       # a music note
-        screen.draw.filled_circle((x, y + 6), 6, (60, 30, 0))
-        screen.draw.line((x + 5, y - 16), (x + 13, y - 10), (60, 30, 0))
+        screen.draw.filled_circle((x, y), int(34 * pulse), (255, 230, 140))
+        screen.draw.filled_circle((x, y), int(30 * pulse), (90, 60, 10))
+        screen.draw.filled_circle((x, y), int(25 * pulse), settings.COIN)
+        for dx in (7, 8):                                                     # a music note
+            screen.draw.line((x + dx, y + 8), (x + dx, y - 20), (60, 30, 0))
+        screen.draw.filled_circle((x, y + 8), 8, (60, 30, 0))
+        screen.draw.line((x + 8, y - 20), (x + 17, y - 12), (60, 30, 0))
 
 
 class CoinField:
@@ -95,7 +97,7 @@ class CoinField:
         self.coins = [c for c in self.coins if c.life > 0]
         for n in self.notes:
             n.update(dt)
-            if math.hypot(n.x - cx, n.y - (fighter.y - 80)) < radius + 24:
+            if math.hypot(n.x - cx, n.y - (fighter.y - 80)) < radius + 32:
                 n.life = 0
                 tier, _ = clock.judge()
                 on_beat = tier != "MISS"
