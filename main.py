@@ -11,20 +11,38 @@ import os
 import random
 import time
 
-import pgzrun  # noqa: F401  (lets `python main.py` work too)
-import pygame
-from pgzero.rect import Rect
+os.environ.setdefault("SDL_VIDEO_CENTERED", "1")      # open the window in the middle of the screen
 
-import settings
-from ai import AIController
-from beat import BeatClock
-from coins import CoinField
-from controllers import KeyboardController
-from effects import Effects
-from fighter import Fighter
-from layers import Layers
-from match import Match
-from puzzle import BeatLock
+import pgzrun  # noqa: F401,E402  (lets `python main.py` work too)
+import pgzero.game  # noqa: E402
+import pygame  # noqa: E402
+
+# SCALED: the 960x540 game is scaled up sharply to fit any screen (Retina, fullscreen).
+# If a system can't do that, fall back to a plain window instead of crashing.
+pgzero.game.DISPLAY_FLAGS = pygame.SCALED
+_set_mode = pygame.display.set_mode
+
+
+def _safe_set_mode(size, flags=0, *args, **kwargs):
+    try:
+        return _set_mode(size, flags, *args, **kwargs)
+    except pygame.error:
+        return _set_mode(size, 0)
+
+
+pygame.display.set_mode = _safe_set_mode
+from pgzero.rect import Rect  # noqa: E402
+
+import settings  # noqa: E402
+from ai import AIController  # noqa: E402
+from beat import BeatClock  # noqa: E402
+from coins import CoinField  # noqa: E402
+from controllers import KeyboardController  # noqa: E402
+from effects import Effects  # noqa: E402
+from fighter import Fighter  # noqa: E402
+from layers import Layers  # noqa: E402
+from match import Match  # noqa: E402
+from puzzle import BeatLock  # noqa: E402
 
 TITLE = settings.TITLE
 WIDTH = settings.WIDTH
@@ -391,7 +409,21 @@ game = Game()
 
 
 # ===================== Pygame Zero hooks =====================
+_fullscreen = {"started": False}
+
+
+def toggle_fullscreen():
+    try:
+        pygame.display.toggle_fullscreen()
+    except pygame.error:
+        pass
+
+
 def update(dt):
+    if not _fullscreen["started"]:          # start fullscreen once the window exists
+        _fullscreen["started"] = True
+        if settings.START_FULLSCREEN:
+            toggle_fullscreen()
     game.update(min(dt, 1 / 15))
 
 
@@ -399,6 +431,9 @@ def on_key_down(key):
     at = time.perf_counter()
     g = game
     s = g.state
+    if key == keys.F and s != "FIGHT" or key == keys.F11:  # noqa: F821
+        toggle_fullscreen()
+        return
     if s == "FIGHT":
         if key == keys.ESCAPE:  # noqa: F821
             g.paused = not g.paused
@@ -585,7 +620,7 @@ def draw_menu():
         shade(r, 230 if on else 150)
         screen.draw.rect(r, settings.GOLD if on else (80, 60, 120))  # noqa: F821
         txt(item, r.center, 36, settings.GOLD if on else settings.WHITE)
-    txt("W/S or mouse to choose · ENTER or click", (WIDTH / 2, 520), 22, settings.GREY, outline=False)
+    txt("W/S or mouse to choose · ENTER or click · F fullscreen on/off", (WIDTH / 2, 520), 22, settings.GREY, outline=False)
     coin_icon(WIDTH - 110, 30, 11)
     txt(str(game.coins), (WIDTH - 94, 30), 32, settings.COIN, "midleft")
 

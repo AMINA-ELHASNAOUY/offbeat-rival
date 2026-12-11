@@ -5,6 +5,7 @@ WIDTH = 960
 HEIGHT = 540
 GROUND_Y = 470            # y of the floor
 WALL_L, WALL_R = 50, 910  # arena edges (fighter centres)
+START_FULLSCREEN = True   # F (in menus) or F11 switches between fullscreen and a window
 TICK = 1 / 60             # the fight runs at a fixed 60 steps per second, so frame data is exact
 
 # ---------------- the beat ----------------
