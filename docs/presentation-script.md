@@ -5,7 +5,7 @@ About 430 spoken words. **Bold** = what to show on screen.
 ---
 
 ### 0:00 – 0:20 · Introduction
-**Show: the 40-second fight video, playing.**
+**Show: the 1-minute fight video, playing.**
 
 > Hello everyone. My project is **OFFBEAT: RIVAL**, a one-versus-one rhythm fighting game built with Pygame Zero.
 > It has two ideas at its core: every attack is judged against the music, and your opponent is an AI that learns how you fight.

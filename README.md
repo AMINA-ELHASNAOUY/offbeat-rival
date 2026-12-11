@@ -25,7 +25,7 @@ pip install pygame-ce numpy && pip install --no-deps pgzero
 python main.py
 ```
 
-🎬 Videos: [`docs/fight-40s.mp4`](docs/fight-40s.mp4) (a full fight) and [`docs/demo-30s.mp4`](docs/demo-30s.mp4) (Backstage and coins).
+🎬 Videos: [`docs/fight-60s.mp4`](docs/fight-60s.mp4) (a full match) and [`docs/demo-30s.mp4`](docs/demo-30s.mp4) (Backstage and coins).
 🎤 Presentation script: [`docs/presentation-script.md`](docs/presentation-script.md).
 
 ## Controls
