@@ -21,7 +21,7 @@ Or in a terminal:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install pgzero
+pip install pygame-ce numpy && pip install --no-deps pgzero
 python main.py
 ```
 

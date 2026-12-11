@@ -1,3 +1,4 @@
-pgzero>=1.2
+pygame-ce     # community edition of pygame (works on Python 3.14)
+pgzero        # install with: pip install --no-deps pgzero
 numpy
-matplotlib   # optional: tools/make_report_charts.py
+matplotlib    # optional: tools/make_report_charts.py
