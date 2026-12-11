@@ -25,7 +25,8 @@ pip install pygame-ce numpy && pip install --no-deps pgzero
 python main.py
 ```
 
-🎬 A 30-second demo is in [`docs/demo-30s.mp4`](docs/demo-30s.mp4).
+🎬 Videos: [`docs/fight-40s.mp4`](docs/fight-40s.mp4) (a full fight) and [`docs/demo-30s.mp4`](docs/demo-30s.mp4) (Backstage and coins).
+🎤 Presentation script: [`docs/presentation-script.md`](docs/presentation-script.md).
 
 ## Controls
 
