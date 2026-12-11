@@ -13,10 +13,19 @@ Art: hand-drawn pixel-art sprites (see credits below). Music: "Hard Battle 2" by
 
 ## Run it
 
+**Easiest:** double-click `run_mac.command` (macOS) or `run_windows.bat` (Windows).
+The first run sets everything up by itself (about a minute). On macOS, if it says the file is from an
+unidentified developer: right-click it → **Open** → **Open**.
+
+Or in a terminal:
+
 ```bash
-pip install pgzero numpy
-pgzrun main.py                  # or: python main.py
+python3 -m venv .venv && source .venv/bin/activate
+pip install pgzero
+python main.py
 ```
+
+🎬 A 30-second demo is in [`docs/demo-30s.mp4`](docs/demo-30s.mp4).
 
 ## Controls
 
