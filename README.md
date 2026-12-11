@@ -6,7 +6,7 @@ A 1v1 rhythm fighting game made with **Pygame Zero** for *Practices in Software 
 Your rival is an AI that watches how you play, classifies your fighting style with a **trained model**, and
 **learns which strategy beats you** — and she remembers you next time. Attacks started on the beat hit harder.
 
-![status](https://img.shields.io/badge/build-week%204%20of%206-ff4fd8)
+![status](https://img.shields.io/badge/build-week%205%20of%206-ff4fd8)
 Art: hand-drawn pixel-art sprites (see credits below). Music: "Hard Battle 2" by MintoDog (CC0).
 
 ![classifier](https://img.shields.io/badge/style%20classifier-86.7%25%20CV%20accuracy-50e6ff)
@@ -163,15 +163,31 @@ models/  data/  reports/      the trained model, its dataset and its evaluation
 | OOP | `Fighter` state machine; every controller shares one `read()` interface |
 | Lives & score | HP, rounds, timer, combo scaling, results stats |
 
-## Plan
+## Progress and what's left
+
+**Done so far**
 
 - [x] **Week 1 · Setup**: window, fighter, gravity and jump, beat clock
 - [x] **Week 2 · Shooting**: mouse aim, timing judgement (first prototype)
 - [x] **Week 3 · Enemies**: 4 Glitch types, combo, music layers
 - [x] **Week 4 · OFFBEAT: RIVAL**: 1v1 frame-data fighting, the learning AI rival, trained style classifier
+- [x] **Week 4 · Look and sound**: hand-drawn pixel-art fighters and stage, real music track, fullscreen window
 - [x] *(early)* **Week 5**: Beat Coins, golden notes, Backstage shop, the Beat Lock puzzle
-- [ ] **Week 5**: per-player profiles (she remembers *each* player), more specials, tutorial
-- [ ] **Week 6**: playtests with classmates, balance from match logs, final report and demo
+- [x] Launchers for macOS and Windows, demo videos, presentation script
+
+**What's left**
+
+| Week | Task | Why |
+|---|---|---|
+| 5 | Per-player profiles: the rival remembers *each* player, not one shared memory | the "she remembers you" idea, done properly |
+| 5 | In-game tutorial (first fight teaches block, low, throw, on-beat attacks) | new players don't read the controls page |
+| 5 | Unique specials and moves for each of the three fighters | today they share one move set |
+| 5 | Pause menu with volume and key settings | comfort |
+| 6 | Playtests with classmates, balance damage and AI levels from `logs/` match data | real feedback, not guesses |
+| 6 | Retrain the style classifier on real player data (now trained on simulated bots) | accuracy on humans |
+| 6 | Unit tests for `match.py` and `beat.py`, final report, final demo | course deliverables |
+
+Videos: [`docs/demo-30s.mp4`](docs/demo-30s.mp4) (menus, shop, puzzle) and [`docs/fight-60s.mp4`](docs/fight-60s.mp4) (a full match).
 
 ## Art and music credits
 
