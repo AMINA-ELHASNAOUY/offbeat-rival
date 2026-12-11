@@ -31,7 +31,8 @@ class Fighter:
         self.stats = dict(settings.FIGHTERS[name])      # a copy: bonuses can change it
         self.beat_bonus = settings.ON_BEAT_DAMAGE
         self.prefix = "shadow_" if shadow else ""
-        self.actor = Actor(f"{self.prefix}{name}_idle0_r")
+        self.skin = self.stats["skin"]
+        self.actor = Actor(f"{self.prefix}{self.skin}_idle_0_r")
         self.meter = 0
         self.reset_round()
 
@@ -323,9 +324,33 @@ class Fighter:
             return "run" if (self.anim // 9) % 2 else "idle0"
         return "idle0" if (self.anim // 30) % 2 == 0 else "idle1"
 
+    def art(self):
+        """(animation row, frame) from the imported sprite sheet for the current state."""
+        n = settings.SKIN_FRAMES[self.skin]
+        s = self.state
+        if s == "attack" and self.move:
+            anim = "attack1" if self.move_name in ("jab", "low", "throw") else "attack2"
+            k = int(n[anim] * self.move_frame / max(1, self.total_frames))
+            return anim, min(n[anim] - 1, k)
+        if s in ("hitstun", "thrown", "blockstun"):
+            return "hit", (self.anim // 5) % n["hit"]
+        if s in ("knockdown", "ko"):
+            return "death", (2 if self.airborne else n["death"] - 1)
+        if s == "getup":
+            return "death", 2
+        if self.airborne or s == "jump":
+            return "jump", 0
+        if s == "crouch":
+            return "crouch", 0
+        if s == "walk":
+            return "run", (self.anim // 5) % n["run"]
+        return "idle", (self.anim // 6) % n["idle"]
+
     def draw(self):
-        self.actor.image = f"{self.prefix}{self.name}_{self.pose()}_{'r' if self.facing > 0 else 'l'}"
-        self.actor.midbottom = (self.x, self.y + 2)
+        anim, k = self.art()
+        d = "r" if self.facing > 0 else "l"
+        self.actor.image = f"{self.prefix}{self.skin}_{anim}_{k}_{d}"
+        self.actor.midbottom = (self.x, self.y + 14)
         if self.invuln > 0 and self.state in ("getup", "idle", "walk", "crouch") and self.invuln % 4 < 2:
             return
         self.actor.draw()

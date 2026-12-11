@@ -52,6 +52,8 @@ class City:
             x += w + rnd.randint(4, 20)
 
     def draw(self, screen, lit):
+        screen.blit("stage", (0, 0))
+        return
         for b in self.buildings:
             screen.draw.filled_rect(b, (22, 11, 44))
         cols = tuple(tuple(int(c * 0.45) for c in col) for col in (settings.NEON_PINK, settings.NEON_CYAN, settings.GOLD))
@@ -532,11 +534,24 @@ def txt(text, pos, size, colour, anchor="center", outline=True):
     screen.draw.text(text, **kw)  # noqa: F821
 
 
+POSE_ART = {"idle0": ("idle", None), "idle1": ("idle", None), "flex": ("idle", None), "block": ("idle", 0),
+            "punch": ("attack1", 3), "kick": ("attack2", 3), "special": ("attack2", 5), "run": ("run", None)}
+
+
 def sprite(name, midbottom, scale=1.0):
+    """name = [shadow_]<fighter>_<pose>_<r|l>, drawn from the imported sprite sheet."""
+    shadow = name.startswith("shadow_")
+    fighter, pose, d = name[7:].rsplit("_", 2) if shadow else name.rsplit("_", 2)
+    if fighter in settings.FIGHTERS:
+        skin = settings.FIGHTERS[fighter]["skin"]
+        anim, k = POSE_ART.get(pose, ("idle", None))
+        if k is None:
+            k = int(time.perf_counter() * 10) % settings.SKIN_FRAMES[skin][anim]
+        name = f"{'shadow_' if shadow else ''}{skin}_{anim}_{k}_{d}"
     img = getattr(images, name)  # noqa: F821
     if scale != 1:
         img = pygame.transform.smoothscale(img, (int(img.get_width() * scale), int(img.get_height() * scale)))
-    screen.blit(img, img.get_rect(midbottom=midbottom).topleft)  # noqa: F821
+    screen.blit(img, img.get_rect(midbottom=(midbottom[0], midbottom[1] + 14 * scale)).topleft)  # noqa: F821
 
 
 def lerp(a, b, t):
@@ -549,8 +564,6 @@ def draw():
     if game.state == "FIGHT":
         lit = sum(1 for n in game.layers.names if game.layers.is_on(n))
     game.city.draw(screen, lit)  # noqa: F821
-    screen.draw.filled_rect(Rect(0, settings.GROUND_Y, WIDTH, HEIGHT - settings.GROUND_Y), settings.FLOOR)  # noqa: F821
-    screen.draw.line((0, settings.GROUND_Y), (WIDTH, settings.GROUND_Y), settings.NEON_PINK)  # noqa: F821
     {"MENU": draw_menu, "HOWTO": draw_howto, "SELECT": draw_select, "LADDER": draw_ladder,
      "BACKSTAGE": draw_backstage,
      "FIGHT": draw_fight, "RESULT": draw_result, "CHAMPION": draw_champion}[game.state]()

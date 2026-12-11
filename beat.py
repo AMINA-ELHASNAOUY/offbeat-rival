@@ -35,7 +35,7 @@ class BeatClock:
         if self._start is None:
             return 0.0
         now = time.perf_counter() if at is None else at
-        return now - self._start - self.offset
+        return now - self._start - self.offset - settings.FIRST_BEAT
 
     def beat_number(self, t=None):
         t = self.song_time() if t is None else t

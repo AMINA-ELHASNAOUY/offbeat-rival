@@ -8,13 +8,14 @@ WALL_L, WALL_R = 50, 910  # arena edges (fighter centres)
 TICK = 1 / 60             # the fight runs at a fixed 60 steps per second, so frame data is exact
 
 # ---------------- the beat ----------------
-BPM = 120
+BPM = 140                 # "Hard Battle 2" by MintoDog
 # Timing windows in seconds, checked best-first.
 TIERS = (
     ("PERFECT", 0.08),
     ("GOOD", 0.15),
 )
 AUDIO_OFFSET = 0.0        # change in-game with [ and ]; positive = beats arrive later
+FIRST_BEAT = 0.005          # where the first beat sits in the song (set by tools/import_music.py)
 ON_BEAT_DAMAGE = 1.3      # an attack started on the beat hits 30 % harder...
 ON_BEAT_RECOVERY = 0.7    # ...and recovers 30 % faster
 
@@ -29,17 +30,21 @@ LAYER_FADE = 2.5
 # ---------------- fighters ----------------
 # hp, walk speed px/s, jump speed, damage multiplier, frames removed from every startup
 FIGHTERS = {
-    "nova": dict(title="NOVA", tagline="All-rounder, deadly anti-air", hp=100, walk=230, jump=860, power=1.0,
+    "nova": dict(title="WARRIOR", skin="warrior", tagline="All-rounder, deadly anti-air", hp=100, walk=230, jump=860, power=1.0,
                  quick=0, special="RISING UPPERCUT", special_text="invincible launcher, beats jump-ins",
                  colour=(255, 79, 216)),
-    "krush": dict(title="KRUSH", tagline="Slow, tough, huge damage", hp=120, walk=175, jump=760, power=1.25,
+    "krush": dict(title="WIZARD", skin="wizard", tagline="Slow, tough, huge damage", hp=120, walk=175, jump=760, power=1.25,
                   quick=0, special="EARTHQUAKE SLAM", special_text="a low shockwave across the floor",
                   colour=(255, 170, 40)),
-    "blitz": dict(title="BLITZ", tagline="Fastest hands in the city", hp=92, walk=270, jump=840, power=0.9,
+    "blitz": dict(title="ROGUE", skin="rogue", tagline="Fastest blade in the city", hp=92, walk=270, jump=840, power=0.9,
                   quick=1, special="LIGHTNING DASH", special_text="crosses the screen in a blink",
                   colour=(80, 230, 255)),
 }
 FIGHTER_ORDER = ("nova", "krush", "blitz")
+# frames per animation row in the imported sprite sheets
+SKIN_FRAMES = {"warrior": dict(idle=10, run=8, jump=1, attack1=7, attack2=7, hit=3, death=7),
+               "rogue": dict(idle=10, run=8, jump=1, attack1=7, attack2=7, hit=3, death=7),
+               "wizard": dict(idle=8, run=8, jump=1, attack1=8, attack2=8, hit=3, death=7)}
 GRAVITY = 2600
 METER_MAX = 100
 SPECIAL_COST = 50
