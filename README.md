@@ -187,8 +187,6 @@ models/  data/  reports/      the trained model, its dataset and its evaluation
 | 6 | Retrain the style classifier on real player data (now trained on simulated bots) | accuracy on humans |
 | 6 | Unit tests for `match.py` and `beat.py`, final report, final demo | course deliverables |
 
-Videos: [`docs/demo-30s.mp4`](docs/demo-30s.mp4) (menus, shop, puzzle) and [`docs/fight-60s.mp4`](docs/fight-60s.mp4) (a full match).
-
 ## Art and music credits
 
 - **Fighter sprites and the rooftop stage** come from [Street_Fighter](https://github.com/AadityaPanda/Street_Fighter)
